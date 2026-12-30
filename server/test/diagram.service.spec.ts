@@ -1,0 +1,174 @@
+import { describe, expect, it, vi } from 'vitest';
+import { DiagramService } from '../src/ai/diagram.service';
+import { LlmService } from '../src/ai/llm.service';
+import { PromptService } from '../src/ai/prompt.service';
+
+describe('DiagramService & PromptService', () => {
+  it('loads DSL_SPEC.md from md-topo and builds system prompt', () => {
+    const promptService = new PromptService();
+    const spec = promptService.getDslSpec();
+    expect(spec.content.length).toBeGreaterThan(1000);
+    expect(spec.content).toContain('mdtopo');
+
+    const sysDsl = promptService.buildSystemPrompt('dsl');
+    expect(sysDsl).toContain('DSL_SPEC.md');
+    expect(sysDsl).toContain('纯 md-topo');
+  });
+
+  it('validates valid md-topo source without repair', async () => {
+    const promptService = new PromptService();
+    const llmService = {
+      streamChatCompletion: vi.fn().mockResolvedValue({
+        model: 'mock-model',
+        content: [
+          '已生成简单架构图：',
+          '```mdtopo',
+          'title: 测试拓扑',
+          'a: 客户端 (blue)',
+          'b: 服务端 (green)',
+          'row: a, b',
+          'a -> b : HTTP',
+          '```',
+        ].join('\n'),
+      }),
+    } as unknown as LlmService;
+
+    const service = new DiagramService(promptService, llmService);
+    const statuses: string[] = [];
+
+    const result = await service.generateWithAutoRepair(
+      { prompt: '画一个客户端连服务端', mode: 'dsl' },
+      { onStatus: (s) => statuses.push(s.phase) }
+    );
+
+    expect(result.valid).toBe(true);
+    expect(result.repaired).toBe(false);
+    expect(result.repairRounds).toBe(0);
+    expect(result.content).toContain('a -> b : HTTP');
+    expect(result.explanation).toContain('已生成简单架构图');
+    expect(statuses).toEqual(['generating', 'validating', 'done']);
+  });
+
+  it('automatically repairs ParseSyntaxError in 1 round', async () => {
+    const promptService = new PromptService();
+    const streamMock = vi
+      .fn()
+      // Round 0: invalid syntax (braces are forbidden in md-topo)
+      .mockResolvedValueOnce({
+        model: 'mock-model',
+        content: [
+          '```mdtopo',
+          'group DMZ {',
+          '  a: Web',
+          '}',
+          '```',
+        ].join('\n'),
+      })
+      // Round 1: repaired valid md-topo
+      .mockResolvedValueOnce({
+        model: 'mock-model',
+        content: [
+          '已修复语法错误：',
+          '```mdtopo',
+          'a: Web (blue)',
+          'b: DB (cylinder, green)',
+          'group DMZ (blue):',
+          '  row: a, b',
+          'a -> b',
+          '```',
+        ].join('\n'),
+      });
+
+    const llmService = {
+      streamChatCompletion: streamMock,
+    } as unknown as LlmService;
+
+    const service = new DiagramService(promptService, llmService);
+    const phases: string[] = [];
+
+    const result = await service.generateWithAutoRepair(
+      { prompt: '画一个 DMZ 区', mode: 'dsl', maxRepairRounds: 2 },
+      { onStatus: (s) => phases.push(s.phase) }
+    );
+
+    expect(streamMock).toHaveBeenCalledTimes(2);
+    // Verify repair prompt contained the syntax error feedback
+    const secondCallMessages = streamMock.mock.calls[1][0] as Array<{
+      role: string;
+      content: string;
+    }>;
+    const repairUserMsg = secondCallMessages[secondCallMessages.length - 1];
+    expect(repairUserMsg.role).toBe('user');
+    expect(repairUserMsg.content).toContain('parseDiagram()');
+
+    expect(result.valid).toBe(true);
+    expect(result.repaired).toBe(true);
+    expect(result.repairRounds).toBe(1);
+    expect(phases).toEqual([
+      'generating',
+      'validating',
+      'repairing',
+      'validating',
+      'done',
+    ]);
+  });
+
+  it('validates and repairs multiple mdtopo blocks in Markdown mode', async () => {
+    const promptService = new PromptService();
+    const streamMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        model: 'mock-model',
+        content: [
+          '# 架构文档',
+          '',
+          '```mdtopo',
+          'a: 节点A',
+          'b: 节点B',
+          'row: a, b',
+          'a -> b',
+          '```',
+          '',
+          '```mdtopo',
+          'group 错语法 {',
+          '  x: 节点X',
+          '}',
+          '```',
+        ].join('\n'),
+      })
+      .mockResolvedValueOnce({
+        model: 'mock-model',
+        content: [
+          '# 架构文档',
+          '',
+          '```mdtopo',
+          'a: 节点A',
+          'b: 节点B',
+          'row: a, b',
+          'a -> b',
+          '```',
+          '',
+          '```mdtopo',
+          'x: 节点X',
+          'y: 节点Y',
+          'row: x, y',
+          'x -> y',
+          '```',
+        ].join('\n'),
+      });
+
+    const service = new DiagramService(promptService, {
+      streamChatCompletion: streamMock,
+    } as unknown as LlmService);
+
+    const result = await service.generateWithAutoRepair({
+      prompt: '写一篇架构说明文档',
+      mode: 'markdown',
+    });
+
+    expect(result.valid).toBe(true);
+    expect(result.repaired).toBe(true);
+    expect(result.repairRounds).toBe(1);
+    expect(result.content).toContain('# 架构文档');
+  });
+});

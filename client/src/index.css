@@ -1,0 +1,228 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+}
+
+body.is-resizing {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+/* Rendered Markdown article styling */
+.markdown-doc {
+  max-width: 960px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 28px 36px 48px;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #1e293b;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  line-height: 1.7;
+  font-size: 14.5px;
+}
+
+.dark .markdown-doc {
+  background: #0f172a;
+  color: #e2e8f0;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+.markdown-doc h1 {
+  font-size: 1.65rem;
+  font-weight: 700;
+  margin: 0 0 16px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.dark .markdown-doc h1 {
+  border-bottom-color: #1e293b;
+}
+
+.markdown-doc h2 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  margin: 24px 0 10px;
+}
+
+.markdown-doc h3 {
+  font-size: 1.05rem;
+  font-weight: 600;
+  margin: 18px 0 8px;
+}
+
+.markdown-doc p {
+  margin: 0 0 12px;
+}
+
+.markdown-doc ul,
+.markdown-doc ol {
+  margin: 0 0 12px;
+  padding-left: 22px;
+}
+
+.markdown-doc ul {
+  list-style: disc;
+}
+
+.markdown-doc ol {
+  list-style: decimal;
+}
+
+.markdown-doc blockquote {
+  margin: 12px 0;
+  padding: 8px 14px;
+  border-left: 3px solid #3b82f6;
+  background: #f8fafc;
+  color: #475569;
+  border-radius: 0 6px 6px 0;
+}
+
+.dark .markdown-doc blockquote {
+  background: #1e293b;
+  color: #94a3b8;
+}
+
+.markdown-doc code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.dark .markdown-doc code {
+  background: #1e293b;
+  color: #e2e8f0;
+}
+
+.markdown-doc pre {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #e2e8f0;
+  overflow-x: auto;
+}
+
+.markdown-doc pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+}
+
+.markdown-doc .md-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 14px 0;
+}
+
+.markdown-doc table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.markdown-doc th,
+.markdown-doc td {
+  border: 1px solid #cbd5e1;
+  padding: 7px 11px;
+  text-align: left;
+}
+
+.dark .markdown-doc th,
+.dark .markdown-doc td {
+  border-color: #334155;
+}
+
+.markdown-doc th {
+  background: #f8fafc;
+  font-weight: 600;
+}
+
+.dark .markdown-doc th {
+  background: #1e293b;
+}
+
+.markdown-doc .mdtopo-diagram {
+  position: relative;
+  margin: 18px 0;
+  padding: 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #ffffff;
+  overflow-x: auto;
+}
+
+.dark .markdown-doc .mdtopo-diagram {
+  border-color: #334155;
+  background: #0b1220;
+}
+
+.markdown-doc .mdtopo-diagram svg {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+}
+
+.markdown-doc .mdtopo-diagram-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed #e2e8f0;
+}
+
+.dark .markdown-doc .mdtopo-diagram-actions {
+  border-top-color: #334155;
+}
+
+.markdown-doc .mdtopo-diagram-btn {
+  padding: 3px 9px;
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  cursor: pointer;
+}
+
+.markdown-doc .mdtopo-diagram-btn:hover {
+  background: #e2e8f0;
+}
+
+.dark .markdown-doc .mdtopo-diagram-btn {
+  border-color: #334155;
+  background: #1e293b;
+  color: #cbd5e1;
+}
+
+.dark .markdown-doc .mdtopo-diagram-btn:hover {
+  background: #334155;
+}
+
+.markdown-doc .mdtopo-error {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #fca5a5;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  white-space: pre-wrap;
+}
