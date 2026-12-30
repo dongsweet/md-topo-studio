@@ -6,9 +6,12 @@ import {
   Post,
   Req,
   Res,
+  UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { getServerEnv } from '../config/env';
+import { ProvidersService } from '../admin/providers.service';
+import { JwtAuthGuard } from '../auth/auth.guard';
+import { DatabaseService } from '../db/database.service';
 import type { GenerateRequestDto, ValidateRequestDto } from './ai.dto';
 import { DiagramService } from './diagram.service';
 import { PromptService } from './prompt.service';
@@ -17,12 +20,13 @@ import { PromptService } from './prompt.service';
 export class AiController {
   constructor(
     private readonly diagramService: DiagramService,
-    private readonly promptService: PromptService
+    private readonly promptService: PromptService,
+    private readonly providersService: ProvidersService,
+    private readonly db: DatabaseService
   ) {}
 
   @Get('health')
   getHealth() {
-    const env = getServerEnv();
     let dslSpecLoaded = false;
     let dslSpecLength = 0;
     try {
@@ -37,11 +41,15 @@ export class AiController {
       status: 'ok',
       dslSpecLoaded,
       dslSpecLength,
-      hasDefaultKey: Boolean(env.llmApiKey),
-      defaultBaseUrl: env.llmBaseUrl,
-      defaultModel: env.llmModel,
-      maxRepairRounds: env.maxRepairRounds,
+      dbConnected: this.db.isReady(),
     };
+  }
+
+  /** Foreground model dropdown: returns only enabled models configured by admin */
+  @UseGuards(JwtAuthGuard)
+  @Get('models')
+  listEnabledModels() {
+    return this.providersService.listEnabledModels();
   }
 
   @Post('ai/validate')
@@ -53,6 +61,7 @@ export class AiController {
     return this.diagramService.validateSource(body.source, mode);
   }
 
+  @UseGuards(JwtAuthGuard)
   @Post('ai/generate')
   async generate(
     @Body() body: GenerateRequestDto,
@@ -63,6 +72,10 @@ export class AiController {
       throw new BadRequestException('请输入画图或修改描述（prompt）');
     }
 
+    // Resolve model strictly from admin-configured providers in PostgreSQL
+    const provider = await this.providersService.resolveEnabledProvider(
+      body.providerId
+    );
     const mode = body.mode === 'markdown' ? 'markdown' : 'dsl';
 
     res.status(200);
@@ -87,7 +100,19 @@ export class AiController {
 
     try {
       const result = await this.diagramService.generateWithAutoRepair(
-        { ...body, mode },
+        {
+          prompt: body.prompt,
+          mode,
+          currentSource: body.currentSource,
+          history: body.history,
+          llmConfig: {
+            baseUrl: provider.base_url,
+            model: provider.model,
+            apiKey: provider.api_key,
+            temperature: provider.temperature,
+          },
+          maxRepairRounds: provider.max_repair_rounds,
+        },
         {
           onStatus: (status) => writeEvent('status', status),
           onDelta: (chunk) => writeEvent('delta', { content: chunk }),
@@ -95,7 +120,10 @@ export class AiController {
         abortController.signal
       );
 
-      writeEvent('result', result);
+      writeEvent('result', {
+        ...result,
+        model: provider.name,
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       writeEvent('error', { message });

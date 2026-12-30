@@ -1,6 +1,44 @@
 import type { ThemeMode } from 'md-topo';
 
 export type DocMode = 'dsl' | 'markdown';
+export type UserRole = 'admin' | 'user';
+
+export interface AuthUser {
+  id: number;
+  username: string;
+  role: UserRole;
+}
+
+export interface PublicModel {
+  id: number;
+  name: string;
+  model: string;
+  isDefault: boolean;
+  maxRepairRounds: number;
+}
+
+export interface AdminProvider {
+  id: number;
+  name: string;
+  baseUrl: string;
+  model: string;
+  apiKeyMasked: string;
+  hasApiKey: boolean;
+  temperature: number;
+  maxRepairRounds: number;
+  enabled: boolean;
+  isDefault: boolean;
+  sortOrder: number;
+  updatedAt: string;
+}
+
+export interface AdminUser {
+  id: number;
+  username: string;
+  role: UserRole;
+  enabled: boolean;
+  createdAt: string;
+}
 
 export interface StudioDoc {
   id: string;
@@ -24,24 +62,7 @@ export interface UiPrefs {
   chatWidth: number;
   showPorts: boolean;
   theme: ThemeMode;
-}
-
-export interface LlmSettings {
-  baseUrl: string;
-  model: string;
-  apiKey: string;
-  maxRepairRounds: number;
-  temperature: number;
-}
-
-export interface ServerHealth {
-  status: string;
-  dslSpecLoaded: boolean;
-  dslSpecLength: number;
-  hasDefaultKey: boolean;
-  defaultBaseUrl: string;
-  defaultModel: string;
-  maxRepairRounds: number;
+  selectedProviderId: number | null;
 }
 
 export interface ValidationIssue {

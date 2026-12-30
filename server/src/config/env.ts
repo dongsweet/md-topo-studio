@@ -2,7 +2,6 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 import * as dotenv from 'dotenv';
 
-// Load .env from server/ or studio root if present
 const candidateEnvPaths = [
   path.resolve(process.cwd(), '.env'),
   path.resolve(process.cwd(), '..', '.env'),
@@ -18,6 +17,11 @@ for (const envPath of candidateEnvPaths) {
 
 export interface ServerEnv {
   port: number;
+  databaseUrl: string;
+  jwtSecret: string;
+  jwtExpiresIn: string;
+  adminUsername: string;
+  adminPassword: string;
   llmBaseUrl: string;
   llmModel: string;
   llmApiKey: string;
@@ -43,6 +47,13 @@ export function getServerEnv(): ServerEnv {
 
   return {
     port: Number.isFinite(port) ? port : 3001,
+    databaseUrl:
+      process.env.DATABASE_URL ||
+      'postgresql://mdtopo:mdtopo_dev_pass@localhost:5432/md_topo_studio',
+    jwtSecret: process.env.JWT_SECRET || 'md-topo-studio-dev-jwt-secret',
+    jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
+    adminUsername: process.env.ADMIN_USERNAME || 'admin',
+    adminPassword: process.env.ADMIN_PASSWORD || 'admin123456',
     llmBaseUrl: (process.env.LLM_BASE_URL || 'https://api.deepseek.com/v1').replace(
       /\/+$/,
       ''

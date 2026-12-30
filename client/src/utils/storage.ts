@@ -1,15 +1,8 @@
-import type {
-  DocMode,
-  LlmSettings,
-  StudioDoc,
-  UiPrefs,
-  WorkspaceState,
-} from '../types';
+import type { DocMode, StudioDoc, UiPrefs, WorkspaceState } from '../types';
 import { PRESETS } from './presets';
 
 const WORKSPACE_KEY = 'md-topo-studio.workspace.v1';
 const UI_PREFS_KEY = 'md-topo-studio.ui.v1';
-const LLM_SETTINGS_KEY = 'md-topo-studio.llm.v1';
 
 function uid(): string {
   return `doc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -138,10 +131,11 @@ export function loadUiPrefs(): UiPrefs {
     sidebarOpen: true,
     chatOpen: true,
     editorOpen: true,
-    editorWidth: 380,
-    chatWidth: 340,
+    editorWidth: 340,
+    chatWidth: 320,
     showPorts: true,
     theme: 'light',
+    selectedProviderId: null,
   };
   try {
     const raw = window.localStorage.getItem(UI_PREFS_KEY);
@@ -158,12 +152,14 @@ export function loadUiPrefs(): UiPrefs {
             ? p.editorWidth
             : defaults.editorWidth,
         chatWidth:
-          typeof p.chatWidth === 'number' && p.chatWidth >= 260
+          typeof p.chatWidth === 'number' && p.chatWidth >= 240
             ? p.chatWidth
             : defaults.chatWidth,
         showPorts:
           typeof p.showPorts === 'boolean' ? p.showPorts : defaults.showPorts,
         theme: p.theme === 'dark' ? 'dark' : 'light',
+        selectedProviderId:
+          typeof p.selectedProviderId === 'number' ? p.selectedProviderId : null,
       };
     }
   } catch {
@@ -175,46 +171,6 @@ export function loadUiPrefs(): UiPrefs {
 export function saveUiPrefs(prefs: UiPrefs): void {
   try {
     window.localStorage.setItem(UI_PREFS_KEY, JSON.stringify(prefs));
-  } catch {
-    // ignore
-  }
-}
-
-export function loadLlmSettings(): LlmSettings {
-  const defaults: LlmSettings = {
-    baseUrl: '',
-    model: '',
-    apiKey: '',
-    maxRepairRounds: 2,
-    temperature: 0.2,
-  };
-  try {
-    const raw = window.localStorage.getItem(LLM_SETTINGS_KEY);
-    if (raw) {
-      const p = JSON.parse(raw) as Partial<LlmSettings>;
-      return {
-        baseUrl: typeof p.baseUrl === 'string' ? p.baseUrl : '',
-        model: typeof p.model === 'string' ? p.model : '',
-        apiKey: typeof p.apiKey === 'string' ? p.apiKey : '',
-        maxRepairRounds:
-          typeof p.maxRepairRounds === 'number' && Number.isFinite(p.maxRepairRounds)
-            ? Math.min(3, Math.max(0, p.maxRepairRounds))
-            : 2,
-        temperature:
-          typeof p.temperature === 'number' && Number.isFinite(p.temperature)
-            ? Math.min(1.5, Math.max(0, p.temperature))
-            : 0.2,
-      };
-    }
-  } catch {
-    // ignore
-  }
-  return defaults;
-}
-
-export function saveLlmSettings(settings: LlmSettings): void {
-  try {
-    window.localStorage.setItem(LLM_SETTINGS_KEY, JSON.stringify(settings));
   } catch {
     // ignore
   }

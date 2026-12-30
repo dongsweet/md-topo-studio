@@ -1,27 +1,16 @@
 import type {
   DocMode,
   GenerateResultPayload,
-  LlmSettings,
-  ServerHealth,
   StatusEventPayload,
 } from '../types';
-
-export async function fetchServerHealth(): Promise<ServerHealth | null> {
-  try {
-    const res = await fetch('/api/health');
-    if (!res.ok) return null;
-    return (await res.json()) as ServerHealth;
-  } catch {
-    return null;
-  }
-}
+import { getAuthToken } from './api';
 
 export interface StreamGenerateParams {
   prompt: string;
   mode: DocMode;
+  providerId?: number | null;
   currentSource?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
-  llmSettings: LlmSettings;
   signal?: AbortSignal;
   onStatus: (status: StatusEventPayload) => void;
   onDelta: (chunk: string) => void;
@@ -30,32 +19,41 @@ export interface StreamGenerateParams {
 export async function streamGenerateDiagram(
   params: StreamGenerateParams
 ): Promise<GenerateResultPayload> {
-  const { llmSettings, signal, onStatus, onDelta } = params;
+  const { signal, onStatus, onDelta } = params;
+  const token = getAuthToken();
 
-  const llmConfig: Record<string, unknown> = {
-    temperature: llmSettings.temperature,
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
   };
-  if (llmSettings.baseUrl.trim()) llmConfig.baseUrl = llmSettings.baseUrl.trim();
-  if (llmSettings.model.trim()) llmConfig.model = llmSettings.model.trim();
-  if (llmSettings.apiKey.trim()) llmConfig.apiKey = llmSettings.apiKey.trim();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
 
   const res = await fetch('/api/ai/generate', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({
       prompt: params.prompt,
       mode: params.mode,
+      providerId:
+        typeof params.providerId === 'number' ? params.providerId : undefined,
       currentSource: params.currentSource,
       history: params.history,
-      llmConfig,
-      maxRepairRounds: llmSettings.maxRepairRounds,
     }),
     signal,
   });
 
   if (!res.ok || !res.body) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(errText || `服务请求失败 (${res.status})`);
+    let errMsg = `服务请求失败 (${res.status})`;
+    try {
+      const data = (await res.json()) as { message?: string | string[] };
+      if (Array.isArray(data.message)) errMsg = data.message.join('; ');
+      else if (data.message) errMsg = data.message;
+    } catch {
+      const text = await res.text().catch(() => '');
+      if (text) errMsg = text;
+    }
+    throw new Error(errMsg);
   }
 
   const reader = res.body.getReader();

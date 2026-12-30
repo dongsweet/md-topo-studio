@@ -17,6 +17,7 @@ export interface GenerateRequestDto {
   mode: DocMode;
   currentSource?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  providerId?: number;
   llmConfig?: LlmOverrideConfig;
   maxRepairRounds?: number;
 }

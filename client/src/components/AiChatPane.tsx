@@ -1,11 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Loader2,
-  Send,
   Sparkles,
-  Square,
   Trash2,
   Undo2,
   Wrench,
@@ -19,10 +17,8 @@ interface AiChatPaneProps {
   isGenerating: boolean;
   liveStatus: StatusEventPayload | null;
   liveStreamText: string;
-  includeCurrentSource: boolean;
-  onToggleIncludeCurrentSource: (val: boolean) => void;
+  hasModels: boolean;
   onSendPrompt: (prompt: string) => void;
-  onStop: () => void;
   onClearChat: () => void;
   onApplyCode: (code: string) => void;
 }
@@ -45,14 +41,11 @@ export const AiChatPane: React.FC<AiChatPaneProps> = ({
   isGenerating,
   liveStatus,
   liveStreamText,
-  includeCurrentSource,
-  onToggleIncludeCurrentSource,
+  hasModels,
   onSendPrompt,
-  onStop,
   onClearChat,
   onApplyCode,
 }) => {
-  const [input, setInput] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -62,27 +55,20 @@ export const AiChatPane: React.FC<AiChatPaneProps> = ({
     }
   }, [turns, liveStreamText, liveStatus]);
 
-  const handleSubmit = () => {
-    const trimmed = input.trim();
-    if (!trimmed || isGenerating) return;
-    setInput('');
-    onSendPrompt(trimmed);
-  };
-
   const quickPrompts =
     mode === 'markdown' ? QUICK_PROMPTS_MD : QUICK_PROMPTS_DSL;
 
   return (
     <section
       style={{ width }}
-      className="shrink-0 flex flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+      className="shrink-0 flex flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 min-h-0"
     >
       {/* Header */}
-      <div className="px-3 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+      <div className="px-3 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-1.5">
           <Sparkles className="w-4 h-4 text-indigo-500" />
           <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-            AI 绘图助手
+            AI 对话记录
           </span>
           <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
             {mode === 'markdown' ? 'Markdown' : 'TOPO'}
@@ -106,9 +92,9 @@ export const AiChatPane: React.FC<AiChatPaneProps> = ({
       {/* Messages */}
       <div ref={listRef} className="flex-1 overflow-y-auto p-3 space-y-3">
         {turns.length === 0 && !isGenerating && (
-          <div className="space-y-3 pt-2">
+          <div className="space-y-3 pt-1">
             <div className="p-3 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              用自然语言描述你想要的拓扑图、流程图或技术文档。AI 会严格遵循{' '}
+              在下方宽幅输入框中用自然语言描述需求并选择模型。AI 会严格遵循{' '}
               <code className="px-1 py-0.5 rounded bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-300">
                 DSL_SPEC.md
               </code>
@@ -117,14 +103,15 @@ export const AiChatPane: React.FC<AiChatPaneProps> = ({
 
             <div className="space-y-1.5">
               <div className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                试试这样说：
+                快捷示例：
               </div>
               {quickPrompts.map((p, i) => (
                 <button
                   key={i}
                   type="button"
+                  disabled={!hasModels}
                   onClick={() => onSendPrompt(p)}
-                  className="w-full text-left p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-700 hover:bg-blue-50/40 dark:hover:bg-blue-950/30 text-xs text-slate-600 dark:text-slate-300 transition-colors cursor-pointer leading-relaxed"
+                  className="w-full text-left p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-700 hover:bg-blue-50/40 dark:hover:bg-blue-950/30 disabled:opacity-50 text-xs text-slate-600 dark:text-slate-300 transition-colors cursor-pointer disabled:cursor-not-allowed leading-relaxed"
                 >
                   {p}
                 </button>
@@ -141,7 +128,7 @@ export const AiChatPane: React.FC<AiChatPaneProps> = ({
             }`}
           >
             <div
-              className={`max-w-[92%] rounded-xl px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap break-words ${
+              className={`max-w-[94%] rounded-xl px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap break-words ${
                 turn.role === 'user'
                   ? 'bg-blue-600 text-white'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200/70 dark:border-slate-700/70'
@@ -227,59 +214,6 @@ export const AiChatPane: React.FC<AiChatPaneProps> = ({
             )}
           </div>
         )}
-      </div>
-
-      {/* Composer */}
-      <div className="p-2.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/80 space-y-2">
-        <label className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={includeCurrentSource}
-            onChange={(e) => onToggleIncludeCurrentSource(e.target.checked)}
-            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-          />
-          <span>附带当前画布源码（增量修改模式）</span>
-        </label>
-
-        <div className="relative">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                handleSubmit();
-              }
-            }}
-            rows={3}
-            placeholder={
-              includeCurrentSource
-                ? '描述你想如何修改当前图表/文档… (Enter 发送，Shift+Enter 换行)'
-                : '描述你想从零生成的拓扑图或技术文档… (Enter 发送)'
-            }
-            className="w-full resize-none rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 pr-10 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
-          />
-          {isGenerating ? (
-            <button
-              type="button"
-              onClick={onStop}
-              className="absolute right-2 bottom-2 p-1.5 rounded-lg bg-red-500 hover:bg-red-600 text-white cursor-pointer"
-              title="停止生成"
-            >
-              <Square className="w-3.5 h-3.5 fill-current" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={!input.trim()}
-              onClick={handleSubmit}
-              className="absolute right-2 bottom-2 p-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white cursor-pointer disabled:cursor-not-allowed"
-              title="发送 (Enter)"
-            >
-              <Send className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
       </div>
     </section>
   );
