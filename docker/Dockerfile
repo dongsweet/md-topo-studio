@@ -3,7 +3,7 @@
 # Example:
 #   docker compose -f md-topo-studio/docker/docker-compose.yml up -d --build
 
-FROM node:22-alpine AS builder
+FROM node:24-alpine AS builder
 WORKDIR /workspace
 
 # 1. Build md-topo engine library
@@ -25,7 +25,7 @@ COPY md-topo-studio/server ./md-topo-studio/server
 RUN npm --prefix md-topo-studio/server run build
 
 # 4. Production runtime
-FROM node:22-alpine AS runtime
+FROM node:24-alpine AS runtime
 WORKDIR /workspace/md-topo-studio/server
 ENV NODE_ENV=production
 ENV PORT=3001
