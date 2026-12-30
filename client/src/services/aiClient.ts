@@ -1,6 +1,7 @@
 import type {
   DocMode,
   GenerateResultPayload,
+  ImageAttachment,
   StatusEventPayload,
 } from '../types';
 import { getAuthToken } from './api';
@@ -11,6 +12,7 @@ export interface StreamGenerateParams {
   providerId?: number | null;
   currentSource?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  images?: ImageAttachment[];
   signal?: AbortSignal;
   onStatus: (status: StatusEventPayload) => void;
   onDelta: (chunk: string) => void;
@@ -39,6 +41,10 @@ export async function streamGenerateDiagram(
         typeof params.providerId === 'number' ? params.providerId : undefined,
       currentSource: params.currentSource,
       history: params.history,
+      images: params.images?.map((img) => ({
+        name: img.name,
+        dataUrl: img.dataUrl,
+      })),
     }),
     signal,
   });

@@ -1,8 +1,17 @@
 export type DocMode = 'dsl' | 'markdown';
 
+export type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
-  content: string;
+  content: string | ChatContentPart[];
+}
+
+export interface ImageAttachmentDto {
+  name?: string;
+  dataUrl: string;
 }
 
 export interface LlmOverrideConfig {
@@ -17,6 +26,7 @@ export interface GenerateRequestDto {
   mode: DocMode;
   currentSource?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  images?: ImageAttachmentDto[];
   providerId?: number;
   llmConfig?: LlmOverrideConfig;
   maxRepairRounds?: number;

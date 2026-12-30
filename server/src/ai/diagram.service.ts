@@ -129,6 +129,7 @@ export class DiagramService {
       prompt: dto.prompt,
       currentSource: dto.currentSource,
       history: dto.history,
+      images: dto.images,
     });
 
     let repairRounds = 0;

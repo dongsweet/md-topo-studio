@@ -96,10 +96,17 @@ export interface GenerateResultPayload {
   model: string;
 }
 
+export interface ImageAttachment {
+  id: string;
+  name: string;
+  dataUrl: string;
+}
+
 export interface ChatTurn {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  images?: ImageAttachment[];
   generatedCode?: string;
   previousCode?: string;
   mode?: DocMode;

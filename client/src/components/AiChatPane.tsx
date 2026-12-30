@@ -134,6 +134,18 @@ export const AiChatPane: React.FC<AiChatPaneProps> = ({
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200/70 dark:border-slate-700/70'
               }`}
             >
+              {turn.images && turn.images.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {turn.images.map((img) => (
+                    <img
+                      key={img.id}
+                      src={img.dataUrl}
+                      alt={img.name}
+                      className="w-20 h-20 object-cover rounded-lg border border-white/30 bg-slate-900/20"
+                    />
+                  ))}
+                </div>
+              )}
               {turn.content}
 
               {turn.role === 'assistant' && turn.generatedCode !== undefined && (

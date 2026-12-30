@@ -17,7 +17,7 @@ async function bootstrap() {
 
   // In production / Docker, serve built React SPA from client/dist
   const expressApp = app.getHttpAdapter().getInstance();
-  expressApp.use(express.json({ limit: '4mb' }));
+  expressApp.use(express.json({ limit: '20mb' }));
 
   if (fs.existsSync(env.staticClientDir)) {
     logger.log(`Serving static frontend from ${env.staticClientDir}`);

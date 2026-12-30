@@ -68,8 +68,9 @@ export class AiController {
     @Req() req: Request,
     @Res() res: Response
   ) {
-    if (!body || !body.prompt?.trim()) {
-      throw new BadRequestException('请输入画图或修改描述（prompt）');
+    const hasImages = Array.isArray(body?.images) && body.images.length > 0;
+    if (!body || (!body.prompt?.trim() && !hasImages)) {
+      throw new BadRequestException('请输入画图描述或拖入参考图片');
     }
 
     // Resolve model strictly from admin-configured providers in PostgreSQL
@@ -101,10 +102,11 @@ export class AiController {
     try {
       const result = await this.diagramService.generateWithAutoRepair(
         {
-          prompt: body.prompt,
+          prompt: body.prompt || '',
           mode,
           currentSource: body.currentSource,
           history: body.history,
+          images: body.images,
           llmConfig: {
             baseUrl: provider.base_url,
             model: provider.model,

@@ -1,7 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { ChatMessage, DocMode, ValidationIssue } from './ai.dto';
+import {
+  ChatContentPart,
+  ChatMessage,
+  DocMode,
+  ImageAttachmentDto,
+  ValidationIssue,
+} from './ai.dto';
 
 @Injectable()
 export class PromptService {
@@ -81,6 +87,7 @@ export class PromptService {
     prompt: string;
     currentSource?: string;
     history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+    images?: ImageAttachmentDto[];
   }): ChatMessage[] {
     const messages: ChatMessage[] = [
       { role: 'system', content: this.buildSystemPrompt(params.mode) },
@@ -96,27 +103,45 @@ export class PromptService {
       }
     }
 
+    const validImages = (params.images ?? [])
+      .filter((img) => typeof img?.dataUrl === 'string' && img.dataUrl.startsWith('data:image/'))
+      .slice(0, 4);
+
+    const userPrompt =
+      params.prompt.trim() ||
+      (validImages.length > 0
+        ? '请仔细参考我提供的图片，用 md-topo 准确还原绘制对应的拓扑图或流程图。'
+        : '');
+
     const trimmedSource = params.currentSource?.trim();
+    const textParts: string[] = [];
     if (trimmedSource) {
       const fenced =
         params.mode === 'dsl'
           ? `\`\`\`mdtopo\n${trimmedSource}\n\`\`\``
           : trimmedSource;
-      messages.push({
-        role: 'user',
-        content: [
-          '【当前画布源码】',
-          fenced,
-          '',
-          '【本轮修改/生成需求】',
-          params.prompt.trim(),
-        ].join('\n'),
-      });
+      textParts.push('【当前画布源码】', fenced, '');
+    }
+    if (validImages.length > 0) {
+      textParts.push(
+        '【参考图片说明】请仔细识别附带图片中的区域分组、层级排布、节点名称、连线方向/线型与文字标签，严格按照 md-topo 语法高保真还原。',
+        ''
+      );
+    }
+    textParts.push(trimmedSource ? '【本轮修改/生成需求】' : '【生成需求】', userPrompt);
+    const fullText = textParts.join('\n');
+
+    if (validImages.length > 0) {
+      const parts: ChatContentPart[] = [{ type: 'text', text: fullText }];
+      for (const img of validImages) {
+        parts.push({
+          type: 'image_url',
+          image_url: { url: img.dataUrl },
+        });
+      }
+      messages.push({ role: 'user', content: parts });
     } else {
-      messages.push({
-        role: 'user',
-        content: params.prompt.trim(),
-      });
+      messages.push({ role: 'user', content: fullText });
     }
 
     return messages;

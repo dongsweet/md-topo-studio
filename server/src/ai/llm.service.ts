@@ -81,8 +81,13 @@ export class LlmService {
       if (!response.ok) {
         const errBody = await response.text().catch(() => '');
         const snippet = errBody.slice(0, 400);
+        const hasImages = messages.some((m) => Array.isArray(m.content));
+        const visionHint =
+          hasImages && response.status === 400
+            ? '（提示：当前所选模型可能不支持图片识别，请在管理后台配置支持视觉的模型如 Qwen-VL / GPT-4o / Gemini 后切换使用）'
+            : '';
         throw new Error(
-          `大模型接口请求失败 (${response.status} ${response.statusText})${snippet ? `: ${snippet}` : ''}`
+          `大模型接口请求失败 (${response.status} ${response.statusText})${snippet ? `: ${snippet}` : ''}${visionHint}`
         );
       }
 

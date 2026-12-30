@@ -17,6 +17,7 @@ import type {
   AuthUser,
   ChatTurn,
   DocMode,
+  ImageAttachment,
   PublicModel,
   StatusEventPayload,
   UiPrefs,
@@ -235,13 +236,21 @@ export default function App() {
     window.addEventListener('pointerup', onUp);
   };
 
-  const handleSendPrompt = async (prompt: string) => {
+  const handleSendPrompt = async (
+    prompt: string,
+    images: ImageAttachment[] = []
+  ) => {
     const docId = activeDoc.id;
     const prevSource = activeDoc.content;
+    const displayPrompt =
+      prompt.trim() ||
+      (images.length > 0 ? `请参考这 ${images.length} 张图片照着绘制拓扑图` : '');
+
     const userTurn: ChatTurn = {
       id: `u_${Date.now()}`,
       role: 'user',
-      content: prompt,
+      content: displayPrompt,
+      images: images.length > 0 ? images : undefined,
       timestamp: Date.now(),
     };
 
@@ -260,7 +269,7 @@ export default function App() {
       phase: 'generating',
       round: 0,
       maxRounds: 2,
-      message: '正在请求模型…',
+      message: images.length > 0 ? '正在识别参考图片并生成拓扑图…' : '正在请求模型…',
     });
     setLiveStreamText('');
 
@@ -274,6 +283,7 @@ export default function App() {
         providerId: uiPrefs.selectedProviderId,
         currentSource: includeCurrentSource ? prevSource : undefined,
         history: historyForApi,
+        images: images.length > 0 ? images : undefined,
         signal: controller.signal,
         onStatus: (s) => setLiveStatus(s),
         onDelta: (chunk) => setLiveStreamText((t) => t + chunk),

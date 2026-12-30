@@ -171,4 +171,25 @@ describe('DiagramService & PromptService', () => {
     expect(result.repairRounds).toBe(1);
     expect(result.content).toContain('# 架构文档');
   });
+
+  it('builds OpenAI multimodal image_url content parts when images are attached', () => {
+    const promptService = new PromptService();
+    const messages = promptService.buildConversationMessages({
+      mode: 'dsl',
+      prompt: '',
+      images: [
+        { name: 'arch.png', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' },
+      ],
+    });
+    const last = messages[messages.length - 1];
+    expect(last.role).toBe('user');
+    expect(Array.isArray(last.content)).toBe(true);
+    if (Array.isArray(last.content)) {
+      expect(last.content[0].type).toBe('text');
+      expect(last.content[1]).toEqual({
+        type: 'image_url',
+        image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' },
+      });
+    }
+  });
 });
