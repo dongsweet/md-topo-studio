@@ -8,7 +8,7 @@ WORKDIR /workspace
 
 # 1. Build md-topo engine library
 COPY md-topo/package.json md-topo/package-lock.json ./md-topo/
-RUN npm --prefix md-topo ci
+RUN npm --prefix md-topo ci --ignore-scripts
 COPY md-topo ./md-topo
 RUN npm --prefix md-topo run build:lib
 
