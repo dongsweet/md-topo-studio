@@ -3,6 +3,7 @@ import type { ThemeMode } from 'md-topo';
 export type DocMode = 'dsl' | 'markdown';
 export type UserRole = 'admin' | 'user';
 export type ApiProtocol = 'openai-chat' | 'openai-responses';
+export type PortsDisplayMode = 'auto' | 'show' | 'hide';
 
 export interface AuthUser {
   id: number;
@@ -78,7 +79,7 @@ export interface UiPrefs {
   editorOpen: boolean;
   editorWidth: number;
   chatWidth: number;
-  showPorts: boolean;
+  portsMode: PortsDisplayMode;
   theme: ThemeMode;
   selectedProviderId: number | null;
 }

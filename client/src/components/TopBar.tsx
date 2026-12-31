@@ -16,7 +16,7 @@ import {
   Tag,
 } from 'lucide-react';
 import type { ThemeMode } from 'md-topo';
-import type { AuthUser, DocMode } from '../types';
+import type { AuthUser, DocMode, PortsDisplayMode } from '../types';
 
 interface TopBarProps {
   user: AuthUser;
@@ -27,7 +27,7 @@ interface TopBarProps {
   chatOpen: boolean;
   editorOpen: boolean;
   focusPreview: boolean;
-  showPorts: boolean;
+  portsMode: PortsDisplayMode;
   theme: ThemeMode;
   hasSvg: boolean;
   exportingPng: boolean;
@@ -56,7 +56,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   chatOpen,
   editorOpen,
   focusPreview,
-  showPorts,
+  portsMode,
   theme,
   hasSvg,
   exportingPng,
@@ -211,12 +211,21 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="flex items-center gap-1.5">
         <button
           type="button"
-          className={toggleBtnClass(showPorts)}
+          className={toggleBtnClass(portsMode !== 'hide')}
           onClick={onTogglePorts}
-          title="切换显示/隐藏节点边缘的端口标记"
+          title={
+            portsMode === 'auto'
+              ? '端口标记：跟随源码（尊重 ports: hide / show，点击切为强制显示）'
+              : portsMode === 'show'
+                ? '端口标记：强制显示（点击切为强制隐藏）'
+                : '端口标记：强制隐藏（点击恢复跟随源码）'
+          }
         >
           <Tag className="w-3.5 h-3.5" />
-          <span className="hidden 2xl:inline">端口:{showPorts ? '开' : '关'}</span>
+          <span className="hidden 2xl:inline">
+            端口:
+            {portsMode === 'auto' ? '源码' : portsMode === 'show' ? '开' : '关'}
+          </span>
         </button>
 
         <button

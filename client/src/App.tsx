@@ -800,7 +800,7 @@ export default function App() {
         chatOpen={!focusPreview && uiPrefs.chatOpen}
         editorOpen={!focusPreview && uiPrefs.editorOpen}
         focusPreview={focusPreview}
-        showPorts={uiPrefs.showPorts}
+        portsMode={uiPrefs.portsMode}
         theme={uiPrefs.theme}
         hasSvg={Boolean(lastSvg)}
         exportingPng={exportingPng}
@@ -821,7 +821,15 @@ export default function App() {
         onRenameDoc={handleRenameDoc}
         onSwitchMode={handleSwitchMode}
         onTogglePorts={() =>
-          setUiPrefs((p) => ({ ...p, showPorts: !p.showPorts }))
+          setUiPrefs((p) => ({
+            ...p,
+            portsMode:
+              p.portsMode === 'auto'
+                ? 'show'
+                : p.portsMode === 'show'
+                  ? 'hide'
+                  : 'auto',
+          }))
         }
         onToggleTheme={() =>
           setUiPrefs((p) => ({
@@ -967,7 +975,7 @@ export default function App() {
           mode={activeDoc.mode}
           source={activeDoc.content}
           theme={uiPrefs.theme}
-          showPorts={uiPrefs.showPorts}
+          portsMode={uiPrefs.portsMode}
           focusPreview={focusPreview}
           onToggleFocusPreview={() => setFocusPreview((f) => !f)}
           onRenderStateChange={handleRenderStateChange}

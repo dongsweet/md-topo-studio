@@ -60,10 +60,15 @@ export class PromptService {
 
     for (const candidate of candidates) {
       if (fs.existsSync(candidate)) {
-        this.dslSpecCache = fs.readFileSync(candidate, 'utf8');
+        const rawSpec = fs.readFileSync(candidate, 'utf8');
+        // Strip CLI-only Section 0 (scripts/render.mjs instructions) for web LLM prompt efficiency
+        const cleaned = rawSpec
+          .replace(/\r?\n>\s*\*\*给 AI Agent[\s\S]*?(?=\r?\n---)/, '')
+          .replace(/\r?\n---\r?\n+## 0\.[\s\S]*?(?=\r?\n---\r?\n+## 1\.)/, '');
+        this.dslSpecCache = cleaned.trim();
         this.dslSpecPath = candidate;
         this.logger.log(
-          `Loaded DSL_SPEC.md from ${candidate} (${this.dslSpecCache.length} chars)`
+          `Loaded DSL_SPEC.md from ${candidate} (${this.dslSpecCache.length} chars, trimmed from ${rawSpec.length})`
         );
         return { content: this.dslSpecCache, path: this.dslSpecPath };
       }

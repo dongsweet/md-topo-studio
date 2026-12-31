@@ -133,14 +133,20 @@ export function loadUiPrefs(): UiPrefs {
     editorOpen: true,
     editorWidth: 340,
     chatWidth: 320,
-    showPorts: true,
+    portsMode: 'auto',
     theme: 'light',
     selectedProviderId: null,
   };
   try {
     const raw = window.localStorage.getItem(UI_PREFS_KEY);
     if (raw) {
-      const p = JSON.parse(raw) as Partial<UiPrefs>;
+      const p = JSON.parse(raw) as Partial<UiPrefs> & { showPorts?: boolean };
+      const portsMode =
+        p.portsMode === 'auto' || p.portsMode === 'show' || p.portsMode === 'hide'
+          ? p.portsMode
+          : p.showPorts === false
+            ? 'hide'
+            : 'auto';
       return {
         sidebarOpen:
           typeof p.sidebarOpen === 'boolean' ? p.sidebarOpen : defaults.sidebarOpen,
@@ -155,8 +161,7 @@ export function loadUiPrefs(): UiPrefs {
           typeof p.chatWidth === 'number' && p.chatWidth >= 240
             ? p.chatWidth
             : defaults.chatWidth,
-        showPorts:
-          typeof p.showPorts === 'boolean' ? p.showPorts : defaults.showPorts,
+        portsMode,
         theme: p.theme === 'dark' ? 'dark' : 'light',
         selectedProviderId:
           typeof p.selectedProviderId === 'number' ? p.selectedProviderId : null,

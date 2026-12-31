@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { renderMdTopo, type ThemeMode } from 'md-topo';
 import { renderMarkdownWithMdTopo } from 'md-topo/markdown';
-import type { DocMode } from '../types';
+import type { DocMode, PortsDisplayMode } from '../types';
 import {
   copyTextWithFallback,
   downloadPngFromSvg,
@@ -24,7 +24,7 @@ interface PreviewPaneProps {
   mode: DocMode;
   source: string;
   theme: ThemeMode;
-  showPorts: boolean;
+  portsMode: PortsDisplayMode;
   focusPreview: boolean;
   onToggleFocusPreview: () => void;
   onRenderStateChange: (state: { svg: string; error: string | null }) => void;
@@ -48,7 +48,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
   mode,
   source,
   theme,
-  showPorts,
+  portsMode,
   focusPreview,
   onToggleFocusPreview,
   onRenderStateChange,
@@ -68,12 +68,21 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
   const mdContainerRef = useRef<HTMLDivElement>(null);
 
   const rendered = useMemo(() => {
+    const showPortsOption =
+      portsMode === 'auto' ? undefined : portsMode === 'show';
+
     if (mode === 'markdown') {
-      const html = renderMarkdownWithMdTopo(source, { theme, showPorts });
+      const html = renderMarkdownWithMdTopo(source, {
+        theme,
+        showPorts: showPortsOption,
+      });
       return { kind: 'markdown' as const, html, svg: '', error: null };
     }
     try {
-      const { svg } = renderMdTopo(source, { theme, showPorts });
+      const { svg } = renderMdTopo(source, {
+        theme,
+        showPorts: showPortsOption,
+      });
       return { kind: 'dsl' as const, html: '', svg, error: null };
     } catch (err) {
       return {
@@ -83,7 +92,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
         error: err instanceof Error ? err.message : String(err),
       };
     }
-  }, [mode, source, theme, showPorts]);
+  }, [mode, source, theme, portsMode]);
 
   const resetView = useCallback(() => {
     setZoom(1);

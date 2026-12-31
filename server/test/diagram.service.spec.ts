@@ -9,6 +9,7 @@ describe('DiagramService & PromptService', () => {
     const spec = promptService.getDslSpec();
     expect(spec.content.length).toBeGreaterThan(1000);
     expect(spec.content).toContain('mdtopo');
+    expect(spec.content).not.toContain('scripts/render.mjs');
 
     const sysDsl = promptService.buildSystemPrompt('dsl');
     expect(sysDsl).toContain('DSL_SPEC.md');
