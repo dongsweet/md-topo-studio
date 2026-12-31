@@ -42,11 +42,9 @@ import {
   sanitizeFilename,
   svgToPngDataUrl,
 } from './utils/export';
-import { PRESETS } from './utils/presets';
 import { loadUiPrefs, saveUiPrefs } from './utils/storage';
 
 const LAST_ACTIVE_DOC_KEY = 'md-topo-studio.last-doc.v1';
-const LEGACY_WORKSPACE_KEY = 'md-topo-studio.workspace.v1';
 
 interface DocGenerationState {
   status: StatusEventPayload | null;
@@ -66,58 +64,6 @@ function saveLastActiveDocId(userId: number, id: string): void {
     window.localStorage.setItem(`${LAST_ACTIVE_DOC_KEY}.${userId}`, id);
   } catch {
     // ignore
-  }
-}
-
-/** One-time automatic migration of any custom/modified legacy localStorage docs into PostgreSQL */
-async function migrateLegacyLocalDocsIfNeeded(
-  userId: number,
-  cloudDocs: StudioDoc[]
-): Promise<StudioDoc[]> {
-  const flagKey = `md-topo-studio.legacy-migrated.v1.${userId}`;
-  try {
-    if (window.localStorage.getItem(flagKey) === '1') return cloudDocs;
-    const raw = window.localStorage.getItem(LEGACY_WORKSPACE_KEY);
-    if (!raw) {
-      window.localStorage.setItem(flagKey, '1');
-      return cloudDocs;
-    }
-
-    const parsed = JSON.parse(raw) as { docs?: StudioDoc[] };
-    if (!Array.isArray(parsed.docs) || parsed.docs.length === 0) {
-      window.localStorage.setItem(flagKey, '1');
-      return cloudDocs;
-    }
-
-    const presetContents = new Set(PRESETS.map((p) => p.content.trim()));
-    const cloudContents = new Set(cloudDocs.map((d) => d.content.trim()));
-
-    const toImport = parsed.docs.filter((d) => {
-      const trimmed = d.content?.trim();
-      if (!trimmed) return false;
-      if (cloudContents.has(trimmed)) return false;
-      if (d.builtinId && presetContents.has(trimmed)) return false;
-      return true;
-    });
-
-    const imported: StudioDoc[] = [];
-    for (const oldDoc of toImport) {
-      try {
-        const created = await createDocApi({
-          name: oldDoc.name || '迁移的本地文档',
-          mode: oldDoc.mode === 'markdown' ? 'markdown' : 'dsl',
-          content: oldDoc.content,
-        });
-        imported.push(created);
-      } catch {
-        // ignore single failure
-      }
-    }
-
-    window.localStorage.setItem(flagKey, '1');
-    return imported.length > 0 ? [...imported, ...cloudDocs] : cloudDocs;
-  } catch {
-    return cloudDocs;
   }
 }
 
@@ -239,19 +185,18 @@ export default function App() {
       .finally(() => setAuthChecked(true));
   }, []);
 
-  // Load user's cloud documents when logged in (+ migrate legacy localStorage docs once)
+  // Load user's cloud documents strictly from PostgreSQL (never localStorage)
   const loadUserDocs = useCallback(async () => {
     if (!user) return;
     setDocsLoading(true);
     try {
       const cloudList = await listDocsApi();
-      const mergedList = await migrateLegacyLocalDocsIfNeeded(user.id, cloudList);
-      setDocs(mergedList);
+      setDocs(cloudList);
       const savedId = getLastActiveDocId(user.id);
       const targetId =
-        savedId && mergedList.some((d) => d.id === savedId)
+        savedId && cloudList.some((d) => d.id === savedId)
           ? savedId
-          : (mergedList[0]?.id ?? '');
+          : (cloudList[0]?.id ?? '');
       setActiveDocId(targetId);
       if (targetId) saveLastActiveDocId(user.id, targetId);
     } catch (err) {
@@ -1047,6 +992,12 @@ export default function App() {
   }
 
   const showMiddleWorkbench = !focusPreview && (uiPrefs.chatOpen || uiPrefs.editorOpen);
+  const middleWorkbenchWidth =
+    uiPrefs.chatOpen && uiPrefs.editorOpen
+      ? uiPrefs.chatWidth + uiPrefs.editorWidth + 4
+      : uiPrefs.chatOpen
+        ? uiPrefs.chatWidth
+        : uiPrefs.editorWidth;
 
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden">
@@ -1120,42 +1071,45 @@ export default function App() {
 
         {/* Columns 2 & 3 (for active document): AI Chat + Source Editor on top, PromptComposer spanning ONLY cols 2 & 3 at bottom */}
         {showMiddleWorkbench && (
-          <div className="flex flex-col shrink-0 min-h-0 border-r border-slate-200 dark:border-slate-800 max-w-[68vw]">
-            <div className="flex-1 min-h-0 flex overflow-hidden">
-              {uiPrefs.chatOpen && (
-                <>
-                  <AiChatPane
-                    width={uiPrefs.chatWidth}
-                    mode={activeDoc.mode}
-                    turns={activeTurns}
-                    isGenerating={isActiveGenerating}
-                    liveStatus={activeGenState?.status ?? null}
-                    liveStreamText={activeGenState?.streamText ?? ''}
-                    hasModels={models.length > 0}
-                    onSendPrompt={handleSendPrompt}
-                    onPolishCurrent={handlePolishCurrent}
-                    onClearChat={handleClearChat}
-                    onApplyCode={(code) => updateActiveContent(code, true)}
-                  />
-                  <div
-                    onPointerDown={(e) =>
-                      startResize('chat', e.clientX, uiPrefs.chatWidth)
-                    }
-                    onDoubleClick={() =>
-                      setUiPrefs((p) => ({ ...p, chatWidth: 320 }))
-                    }
-                    className="w-1 shrink-0 bg-transparent hover:bg-blue-400/60 cursor-col-resize transition-colors"
-                    title="拖动调整 AI 对话宽度，双击恢复默认"
-                  />
-                </>
-              )}
+          <>
+            <div
+              style={{ width: middleWorkbenchWidth }}
+              className="flex flex-col shrink-0 min-h-0 border-r border-slate-200 dark:border-slate-800 max-w-[68vw]"
+            >
+              <div className="flex-1 min-h-0 flex overflow-hidden">
+                {uiPrefs.chatOpen && (
+                  <>
+                    <AiChatPane
+                      width={uiPrefs.chatWidth}
+                      fillRemaining={!uiPrefs.editorOpen}
+                      mode={activeDoc.mode}
+                      turns={activeTurns}
+                      isGenerating={isActiveGenerating}
+                      liveStatus={activeGenState?.status ?? null}
+                      liveStreamText={activeGenState?.streamText ?? ''}
+                      hasModels={models.length > 0}
+                      onSendPrompt={handleSendPrompt}
+                      onPolishCurrent={handlePolishCurrent}
+                      onClearChat={handleClearChat}
+                      onApplyCode={(code) => updateActiveContent(code, true)}
+                    />
+                    {uiPrefs.editorOpen && (
+                      <div
+                        onPointerDown={(e) =>
+                          startResize('chat', e.clientX, uiPrefs.chatWidth)
+                        }
+                        onDoubleClick={() =>
+                          setUiPrefs((p) => ({ ...p, chatWidth: 320 }))
+                        }
+                        className="w-1 shrink-0 bg-transparent hover:bg-blue-400/60 cursor-col-resize transition-colors"
+                        title="拖动调整 AI 对话宽度，双击恢复默认"
+                      />
+                    )}
+                  </>
+                )}
 
-              {uiPrefs.editorOpen && (
-                <>
-                  <section
-                    style={{ width: uiPrefs.editorWidth }}
-                    className="shrink-0 flex flex-col bg-white dark:bg-slate-900 min-h-0"
-                  >
+                {uiPrefs.editorOpen && (
+                  <section className="flex-1 min-w-[200px] flex flex-col bg-white dark:bg-slate-900 min-h-0">
                     <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 select-none">
                       <span>
                         {activeDoc.mode === 'markdown'
@@ -1193,44 +1147,53 @@ export default function App() {
                       </div>
                     )}
                   </section>
-                  <div
-                    onPointerDown={(e) =>
-                      startResize('editor', e.clientX, uiPrefs.editorWidth)
-                    }
-                    onDoubleClick={() =>
-                      setUiPrefs((p) => ({ ...p, editorWidth: 340 }))
-                    }
-                    className="w-1 shrink-0 bg-transparent hover:bg-blue-400/60 cursor-col-resize transition-colors"
-                    title="拖动调整源码区宽度，双击恢复默认"
-                  />
-                </>
+                )}
+              </div>
+
+              {/* Wide AI Prompt Composer spanning ONLY columns 2 & 3 (AI Chat + Source Editor) */}
+              {uiPrefs.chatOpen && (
+                <PromptComposer
+                  docName={activeDoc.name}
+                  mode={activeDoc.mode}
+                  models={models}
+                  selectedProviderId={uiPrefs.selectedProviderId}
+                  includeCurrentSource={includeCurrentSource}
+                  autoPolish={uiPrefs.autoPolish}
+                  isGenerating={isActiveGenerating}
+                  isAdmin={user.role === 'admin'}
+                  onSelectProvider={(id) =>
+                    setUiPrefs((p) => ({ ...p, selectedProviderId: id }))
+                  }
+                  onToggleIncludeCurrentSource={setIncludeCurrentSource}
+                  onToggleAutoPolish={(val) =>
+                    setUiPrefs((p) => ({ ...p, autoPolish: val }))
+                  }
+                  onSendPrompt={handleSendPrompt}
+                  onStop={handleStopActiveGeneration}
+                  onOpenAdmin={openAdmin}
+                />
               )}
             </div>
 
-            {/* Wide AI Prompt Composer spanning ONLY columns 2 & 3 (AI Chat + Source Editor) */}
-            {uiPrefs.chatOpen && (
-              <PromptComposer
-                docName={activeDoc.name}
-                mode={activeDoc.mode}
-                models={models}
-                selectedProviderId={uiPrefs.selectedProviderId}
-                includeCurrentSource={includeCurrentSource}
-                autoPolish={uiPrefs.autoPolish}
-                isGenerating={isActiveGenerating}
-                isAdmin={user.role === 'admin'}
-                onSelectProvider={(id) =>
-                  setUiPrefs((p) => ({ ...p, selectedProviderId: id }))
-                }
-                onToggleIncludeCurrentSource={setIncludeCurrentSource}
-                onToggleAutoPolish={(val) =>
-                  setUiPrefs((p) => ({ ...p, autoPolish: val }))
-                }
-                onSendPrompt={handleSendPrompt}
-                onStop={handleStopActiveGeneration}
-                onOpenAdmin={openAdmin}
-              />
-            )}
-          </div>
+            {/* Outer resizer between middle workbench and right preview pane */}
+            <div
+              onPointerDown={(e) =>
+                startResize(
+                  uiPrefs.editorOpen ? 'editor' : 'chat',
+                  e.clientX,
+                  uiPrefs.editorOpen ? uiPrefs.editorWidth : uiPrefs.chatWidth
+                )
+              }
+              onDoubleClick={() =>
+                setUiPrefs((p) => ({
+                  ...p,
+                  ...(uiPrefs.editorOpen ? { editorWidth: 340 } : { chatWidth: 320 }),
+                }))
+              }
+              className="w-1 shrink-0 bg-transparent hover:bg-blue-400/60 cursor-col-resize transition-colors"
+              title="拖动调整工作区与预览区宽度，双击恢复默认"
+            />
+          </>
         )}
 
         {/* Right Preview Canvas (full height; expands 100% when focusPreview is enabled) */}

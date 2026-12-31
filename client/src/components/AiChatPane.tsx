@@ -11,7 +11,8 @@ import {
 import type { ChatTurn, DocMode, StatusEventPayload } from '../types';
 
 interface AiChatPaneProps {
-  width: number;
+  width?: number;
+  fillRemaining?: boolean;
   mode: DocMode;
   turns: ChatTurn[];
   isGenerating: boolean;
@@ -37,6 +38,7 @@ const QUICK_PROMPTS_MD = [
 
 export const AiChatPane: React.FC<AiChatPaneProps> = ({
   width,
+  fillRemaining = false,
   mode,
   turns,
   isGenerating,
@@ -62,8 +64,10 @@ export const AiChatPane: React.FC<AiChatPaneProps> = ({
 
   return (
     <section
-      style={{ width }}
-      className="shrink-0 flex flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 min-h-0"
+      style={fillRemaining ? undefined : { width }}
+      className={`${
+        fillRemaining ? 'flex-1 min-w-0' : 'shrink-0 border-r border-slate-200 dark:border-slate-800'
+      } flex flex-col bg-white dark:bg-slate-900 min-h-0`}
     >
       {/* Header */}
       <div className="px-3 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">

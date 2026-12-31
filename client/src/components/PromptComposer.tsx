@@ -265,16 +265,16 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
 
         {/* Bottom toolbar: Antigravity / Codex style model picker + image attach + send */}
         <div className="px-3 py-2 border-t border-slate-100 dark:border-slate-700/70 bg-slate-50/70 dark:bg-slate-800/60 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
             {/* Model selector */}
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
               <Bot className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
               {hasModels ? (
                 <select
                   value={activeModelId}
                   onChange={(e) => onSelectProvider(Number(e.target.value))}
                   disabled={isGenerating}
-                  className="text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 px-2 py-1 focus:outline-none focus:border-blue-500 cursor-pointer"
+                  className="max-w-[190px] truncate text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 px-2 py-1 focus:outline-none focus:border-blue-500 cursor-pointer"
                   title="选择后台已配置的大模型"
                 >
                   {models.map((m) => (
@@ -306,26 +306,26 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
               type="button"
               disabled={isGenerating || images.length >= MAX_IMAGES}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-blue-400 hover:text-blue-600 dark:hover:text-blue-400 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-blue-400 hover:text-blue-600 dark:hover:text-blue-400 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed shrink-0"
               title="上传参考图片（也支持直接拖拽或 Ctrl+V 粘贴）"
             >
               <ImagePlus className="w-3.5 h-3.5" />
               <span>参考图{images.length > 0 ? ` (${images.length}/${MAX_IMAGES})` : ''}</span>
             </button>
 
-            <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
+            <label className="flex items-center gap-1 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none shrink-0">
               <input
                 type="checkbox"
                 checked={includeCurrentSource}
                 onChange={(e) => onToggleIncludeCurrentSource(e.target.checked)}
                 className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
               />
-              <span>附带当前源码</span>
+              <span>附带源码</span>
             </label>
 
             {mode === 'dsl' && (
               <label
-                className="flex items-center gap-1 text-xs text-indigo-600 dark:text-indigo-400 cursor-pointer select-none font-medium"
+                className="flex items-center gap-1 text-xs text-indigo-600 dark:text-indigo-400 cursor-pointer select-none font-medium shrink-0"
                 title="生成初稿后自动把渲染成品图与几何体检报告回传给模型，再做一轮视觉审图与排版美化"
               >
                 <input
@@ -335,15 +335,12 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
                   className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                 />
                 <Sparkles className="w-3 h-3" />
-                <span>审图自优化</span>
+                <span>审图优化</span>
               </label>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="hidden sm:inline text-[11px] text-slate-400">
-              支持拖图 / Ctrl+V 贴图
-            </span>
+          <div className="flex items-center gap-2 shrink-0">
             {isGenerating ? (
               <button
                 type="button"
