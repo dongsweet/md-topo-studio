@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminConsole } from './components/AdminConsole';
 import { AiChatPane } from './components/AiChatPane';
 import { DocSidebar } from './components/DocSidebar';
@@ -43,6 +43,11 @@ import { loadUiPrefs, saveUiPrefs } from './utils/storage';
 const LAST_ACTIVE_DOC_KEY = 'md-topo-studio.last-doc.v1';
 const LEGACY_WORKSPACE_KEY = 'md-topo-studio.workspace.v1';
 
+interface DocGenerationState {
+  status: StatusEventPayload | null;
+  streamText: string;
+}
+
 function getLastActiveDocId(userId: number): string | null {
   try {
     return window.localStorage.getItem(`${LAST_ACTIVE_DOC_KEY}.${userId}`);
@@ -86,7 +91,6 @@ async function migrateLegacyLocalDocsIfNeeded(
       const trimmed = d.content?.trim();
       if (!trimmed) return false;
       if (cloudContents.has(trimmed)) return false;
-      // Skip untouched default presets
       if (d.builtinId && presetContents.has(trimmed)) return false;
       return true;
     });
@@ -133,18 +137,27 @@ export default function App() {
   const [copied, setCopied] = useState(false);
   const [exportingPng, setExportingPng] = useState(false);
 
-  // AI chat state (synced with PostgreSQL per document)
+  // Per-document AI chat & generation state (completely isolated between docs!)
   const [chatsByDoc, setChatsByDoc] = useState<Record<string, ChatTurn[]>>({});
+  const [generatingByDoc, setGeneratingByDoc] = useState<
+    Record<string, DocGenerationState>
+  >({});
   const [includeCurrentSource, setIncludeCurrentSource] = useState(true);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [liveStatus, setLiveStatus] = useState<StatusEventPayload | null>(null);
-  const [liveStreamText, setLiveStreamText] = useState('');
-  const abortRef = useRef<AbortController | null>(null);
+
+  const abortByDocRef = useRef<Record<string, AbortController>>({});
+  const generatingIdsRef = useRef<Set<string>>(new Set());
   const saveTimerRef = useRef<number | undefined>(undefined);
   const pendingSaveRef = useRef<{ docId: string; content: string } | null>(null);
 
   const activeDoc = docs.find((d) => d.id === activeDocId) ?? docs[0] ?? null;
   const activeTurns = activeDoc ? (chatsByDoc[activeDoc.id] ?? []) : [];
+  const activeGenState = activeDoc ? generatingByDoc[activeDoc.id] : undefined;
+  const isActiveGenerating = Boolean(activeGenState);
+
+  const generatingDocIds = useMemo(
+    () => new Set(Object.keys(generatingByDoc)),
+    [generatingByDoc]
+  );
 
   // Sync dark mode class
   useEffect(() => {
@@ -254,10 +267,13 @@ export default function App() {
   // Load persisted chat history for active document whenever activeDocId changes
   useEffect(() => {
     if (!user || !activeDocId) return;
+    // Do not clobber optimistic turns while this specific document is actively generating
+    if (generatingIdsRef.current.has(activeDocId)) return;
+
     let cancelled = false;
     listDocMessagesApi(activeDocId)
       .then((turns) => {
-        if (cancelled) return;
+        if (cancelled || generatingIdsRef.current.has(activeDocId)) return;
         setChatsByDoc((prev) => ({ ...prev, [activeDocId]: turns }));
         setDocs((prev) =>
           prev.map((d) =>
@@ -314,6 +330,10 @@ export default function App() {
 
   const handleLogout = () => {
     void flushPendingSave(true);
+    Object.values(abortByDocRef.current).forEach((c) => c.abort());
+    abortByDocRef.current = {};
+    generatingIdsRef.current.clear();
+    setGeneratingByDoc({});
     setAuthToken(null);
     setUser(null);
     setModels([]);
@@ -450,6 +470,15 @@ export default function App() {
   };
 
   const handleDeleteDoc = async (id: string) => {
+    abortByDocRef.current[id]?.abort();
+    delete abortByDocRef.current[id];
+    generatingIdsRef.current.delete(id);
+    setGeneratingByDoc((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+
     if (pendingSaveRef.current?.docId === id) {
       pendingSaveRef.current = null;
     }
@@ -541,9 +570,12 @@ export default function App() {
     images: ImageAttachment[] = []
   ) => {
     if (!activeDoc) return;
-    await flushPendingSave();
     const docId = activeDoc.id;
+    if (generatingIdsRef.current.has(docId)) return;
+
+    await flushPendingSave();
     const prevSource = activeDoc.content;
+    const docMode = activeDoc.mode;
     const displayPrompt =
       prompt.trim() ||
       (images.length > 0 ? `请参考这 ${images.length} 张图片照着绘制拓扑图` : '');
@@ -556,7 +588,7 @@ export default function App() {
       timestamp: Date.now(),
     };
 
-    const historyForApi = activeTurns.slice(-8).map((t) => ({
+    const historyForApi = (chatsByDoc[docId] ?? []).slice(-8).map((t) => ({
       role: t.role,
       content: t.content,
     }));
@@ -566,33 +598,53 @@ export default function App() {
       [docId]: [...(prev[docId] ?? []), userTurn],
     }));
 
-    setIsGenerating(true);
-    setLiveStatus({
-      phase: 'generating',
-      round: 0,
-      maxRounds: 2,
-      message: images.length > 0 ? '正在识别参考图片并生成拓扑图…' : '正在请求模型…',
-    });
-    setLiveStreamText('');
+    generatingIdsRef.current.add(docId);
+    setGeneratingByDoc((prev) => ({
+      ...prev,
+      [docId]: {
+        status: {
+          phase: 'generating',
+          round: 0,
+          maxRounds: 2,
+          message:
+            images.length > 0 ? '正在识别参考图片并生成拓扑图…' : '正在请求模型…',
+        },
+        streamText: '',
+      },
+    }));
 
     const controller = new AbortController();
-    abortRef.current = controller;
+    abortByDocRef.current[docId] = controller;
 
     try {
       const result = await streamGenerateDiagram({
         prompt,
-        mode: activeDoc.mode,
+        mode: docMode,
         docId,
         providerId: uiPrefs.selectedProviderId,
         currentSource: includeCurrentSource ? prevSource : undefined,
         history: historyForApi,
         images: images.length > 0 ? images : undefined,
         signal: controller.signal,
-        onStatus: (s) => setLiveStatus(s),
-        onDelta: (chunk) => setLiveStreamText((t) => t + chunk),
+        onStatus: (s) =>
+          setGeneratingByDoc((prev) =>
+            prev[docId] ? { ...prev, [docId]: { ...prev[docId], status: s } } : prev
+          ),
+        onDelta: (chunk) =>
+          setGeneratingByDoc((prev) =>
+            prev[docId]
+              ? {
+                  ...prev,
+                  [docId]: {
+                    ...prev[docId],
+                    streamText: prev[docId].streamText + chunk,
+                  },
+                }
+              : prev
+          ),
       });
 
-      // Backend already persisted updated content into PostgreSQL; update local state immediately
+      // Strictly update ONLY the document `docId` that originated this request
       if (!result.refused && result.content) {
         setDocs((prev) =>
           prev.map((d) =>
@@ -654,11 +706,19 @@ export default function App() {
         [docId]: [...(prev[docId] ?? []), errTurn],
       }));
     } finally {
-      setIsGenerating(false);
-      setLiveStatus(null);
-      setLiveStreamText('');
-      abortRef.current = null;
+      generatingIdsRef.current.delete(docId);
+      delete abortByDocRef.current[docId];
+      setGeneratingByDoc((prev) => {
+        const next = { ...prev };
+        delete next[docId];
+        return next;
+      });
     }
+  };
+
+  const handleStopActiveGeneration = () => {
+    if (!activeDoc) return;
+    abortByDocRef.current[activeDoc.id]?.abort();
   };
 
   const handleCopySvg = async () => {
@@ -727,8 +787,7 @@ export default function App() {
     );
   }
 
-  const showLeftWorkbench =
-    !focusPreview && (uiPrefs.sidebarOpen || uiPrefs.chatOpen || uiPrefs.editorOpen);
+  const showMiddleWorkbench = !focusPreview && (uiPrefs.chatOpen || uiPrefs.editorOpen);
 
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden">
@@ -778,31 +837,33 @@ export default function App() {
       />
 
       <main className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Left workbench container: 3 columns on top + full-width taller AI Prompt Composer across the bottom */}
-        {showLeftWorkbench && (
-          <div className="flex flex-col shrink-0 min-h-0 border-r border-slate-200 dark:border-slate-800 max-w-[75vw]">
-            <div className="flex-1 min-h-0 flex overflow-hidden">
-              {uiPrefs.sidebarOpen && (
-                <DocSidebar
-                  docs={docs}
-                  activeId={activeDoc.id}
-                  onSelect={selectDoc}
-                  onCreate={handleCreateDoc}
-                  onDuplicate={handleDuplicateDoc}
-                  onDelete={handleDeleteDoc}
-                  onRestoreBuiltins={handleRestoreBuiltins}
-                />
-              )}
+        {/* Column 1 (far left, full height): Cloud Documents list */}
+        {!focusPreview && uiPrefs.sidebarOpen && (
+          <DocSidebar
+            docs={docs}
+            activeId={activeDoc.id}
+            generatingDocIds={generatingDocIds}
+            onSelect={selectDoc}
+            onCreate={handleCreateDoc}
+            onDuplicate={handleDuplicateDoc}
+            onDelete={handleDeleteDoc}
+            onRestoreBuiltins={handleRestoreBuiltins}
+          />
+        )}
 
+        {/* Columns 2 & 3 (for active document): AI Chat + Source Editor on top, PromptComposer spanning ONLY cols 2 & 3 at bottom */}
+        {showMiddleWorkbench && (
+          <div className="flex flex-col shrink-0 min-h-0 border-r border-slate-200 dark:border-slate-800 max-w-[68vw]">
+            <div className="flex-1 min-h-0 flex overflow-hidden">
               {uiPrefs.chatOpen && (
                 <>
                   <AiChatPane
                     width={uiPrefs.chatWidth}
                     mode={activeDoc.mode}
                     turns={activeTurns}
-                    isGenerating={isGenerating}
-                    liveStatus={liveStatus}
-                    liveStreamText={liveStreamText}
+                    isGenerating={isActiveGenerating}
+                    liveStatus={activeGenState?.status ?? null}
+                    liveStreamText={activeGenState?.streamText ?? ''}
                     hasModels={models.length > 0}
                     onSendPrompt={handleSendPrompt}
                     onClearChat={handleClearChat}
@@ -878,21 +939,22 @@ export default function App() {
               )}
             </div>
 
-            {/* Wide AI Prompt Composer spanning across the bottom of the left 3 panes */}
+            {/* Wide AI Prompt Composer spanning ONLY columns 2 & 3 (AI Chat + Source Editor) */}
             {uiPrefs.chatOpen && (
               <PromptComposer
+                docName={activeDoc.name}
                 mode={activeDoc.mode}
                 models={models}
                 selectedProviderId={uiPrefs.selectedProviderId}
                 includeCurrentSource={includeCurrentSource}
-                isGenerating={isGenerating}
+                isGenerating={isActiveGenerating}
                 isAdmin={user.role === 'admin'}
                 onSelectProvider={(id) =>
                   setUiPrefs((p) => ({ ...p, selectedProviderId: id }))
                 }
                 onToggleIncludeCurrentSource={setIncludeCurrentSource}
                 onSendPrompt={handleSendPrompt}
-                onStop={() => abortRef.current?.abort()}
+                onStop={handleStopActiveGeneration}
                 onOpenAdmin={openAdmin}
               />
             )}

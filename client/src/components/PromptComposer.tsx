@@ -3,6 +3,7 @@ import { Bot, ImagePlus, Send, Settings2, Square, X } from 'lucide-react';
 import type { DocMode, ImageAttachment, PublicModel } from '../types';
 
 interface PromptComposerProps {
+  docName: string;
   mode: DocMode;
   models: PublicModel[];
   selectedProviderId: number | null;
@@ -75,6 +76,7 @@ async function readAndCompressImage(file: File): Promise<ImageAttachment> {
 }
 
 export const PromptComposer: React.FC<PromptComposerProps> = ({
+  docName,
   mode,
   models,
   selectedProviderId,
@@ -236,8 +238,8 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
             !hasModels
               ? '管理员尚未配置可用模型，暂无法发送…'
               : includeCurrentSource
-                ? `描述修改需求，或直接拖入 / Ctrl+V 粘贴参考图片照着画${mode === 'markdown' ? ' Markdown 文档' : '拓扑图'}…（Enter 发送）`
-                : `描述生成需求，或直接拖入 / Ctrl+V 粘贴参考图片照着画${mode === 'markdown' ? ' Markdown 文档' : '拓扑图'}…（Enter 发送）`
+                ? `针对「${docName}」描述修改需求，或拖入 / Ctrl+V 粘贴参考图…（Enter 发送）`
+                : `针对「${docName}」从零生成${mode === 'markdown' ? ' Markdown 文档' : '拓扑图'}，或拖入参考图…（Enter 发送）`
           }
           className="w-full min-h-[96px] max-h-[200px] resize-y px-3.5 pt-3 pb-2 text-sm leading-relaxed bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
         />

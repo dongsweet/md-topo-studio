@@ -47,7 +47,7 @@ async function apiRequest<T>(
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(url, { ...options, headers });
+  const res = await fetch(url, { cache: 'no-store', ...options, headers });
   if (!res.ok) {
     let msg = `请求失败 (${res.status})`;
     try {

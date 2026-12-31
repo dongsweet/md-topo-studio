@@ -3,6 +3,7 @@ import {
   CopyPlus,
   FileCode2,
   FileText,
+  Loader2,
   MessageSquare,
   Plus,
   RotateCcw,
@@ -13,6 +14,7 @@ import type { DocMode, StudioDoc } from '../types';
 interface DocSidebarProps {
   docs: StudioDoc[];
   activeId: string;
+  generatingDocIds: Set<string>;
   onSelect: (id: string) => void;
   onCreate: (mode: DocMode) => void;
   onDuplicate: (id: string) => void;
@@ -23,6 +25,7 @@ interface DocSidebarProps {
 export const DocSidebar: React.FC<DocSidebarProps> = ({
   docs,
   activeId,
+  generatingDocIds,
   onSelect,
   onCreate,
   onDuplicate,
@@ -60,6 +63,7 @@ export const DocSidebar: React.FC<DocSidebarProps> = ({
       <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
         {docs.map((doc) => {
           const isActive = doc.id === activeId;
+          const isDocGenerating = generatingDocIds.has(doc.id);
           return (
             <div
               key={doc.id}
@@ -71,7 +75,9 @@ export const DocSidebar: React.FC<DocSidebarProps> = ({
               }`}
             >
               <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                {doc.mode === 'markdown' ? (
+                {isDocGenerating ? (
+                  <Loader2 className="w-3.5 h-3.5 shrink-0 text-indigo-500 animate-spin" />
+                ) : doc.mode === 'markdown' ? (
                   <FileText className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 ) : (
                   <FileCode2 className="w-3.5 h-3.5 shrink-0 text-blue-600 dark:text-blue-400" />

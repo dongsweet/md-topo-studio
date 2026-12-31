@@ -19,14 +19,21 @@ async function bootstrap() {
   app.setGlobalPrefix('api');
 
   const expressApp = app.getHttpAdapter().getInstance();
+  expressApp.set('etag', false);
   expressApp.use(express.json({ limit: '20mb' }));
   expressApp.use(express.urlencoded({ extended: true, limit: '20mb' }));
+
+  // Never cache dynamic API responses
+  expressApp.use('/api', (_req: express.Request, res: express.Response, next: express.NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   // In production / Docker, serve built React SPA from client/dist
   if (fs.existsSync(env.staticClientDir)) {
     logger.log(`Serving static frontend from ${env.staticClientDir}`);
 
-    // Long-cache hashed /assets/*, NEVER cache index.html so upgrades take effect immediately
+    // Hashed assets are safe to cache long-term
     expressApp.use(
       '/assets',
       express.static(path.join(env.staticClientDir, 'assets'), {
@@ -34,15 +41,22 @@ async function bootstrap() {
         immutable: true,
       })
     );
+
+    // Other static files (favicon etc.) except index.html
     expressApp.use(
       express.static(env.staticClientDir, {
         index: false,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+          }
+        },
       })
     );
+
+    // SPA entrypoint: revalidate on every load so deployments take effect immediately
     expressApp.get(/^(?!\/api).*/, (_req: express.Request, res: express.Response) => {
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-      res.setHeader('Pragma', 'no-cache');
-      res.setHeader('Expires', '0');
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
       res.sendFile(path.join(env.staticClientDir, 'index.html'));
     });
   }
