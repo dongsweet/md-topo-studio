@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -11,6 +12,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { LlmService } from '../ai/llm.service';
+import { BUILTIN_GUARDRAIL_PROMPT } from '../ai/prompt.service';
 import {
   AdminGuard,
   JwtAuthGuard,
@@ -20,7 +22,9 @@ import { AuthService } from '../auth/auth.service';
 import type { UserRole } from '../auth/auth.types';
 import {
   ProvidersService,
-  type ProviderInputDto,
+  type CreateProviderDto,
+  type PromptSettingsDto,
+  type UpdateProviderDto,
 } from './providers.service';
 
 @Controller('admin')
@@ -32,7 +36,7 @@ export class AdminController {
     private readonly llmService: LlmService
   ) {}
 
-  // --- LLM Providers ---
+  // --- Providers ---
 
   @Get('providers')
   listProviders() {
@@ -40,14 +44,14 @@ export class AdminController {
   }
 
   @Post('providers')
-  createProvider(@Body() body: ProviderInputDto) {
+  createProvider(@Body() body: CreateProviderDto) {
     return this.providersService.createProvider(body);
   }
 
   @Patch('providers/:id')
   updateProvider(
     @Param('id', ParseIntPipe) id: number,
-    @Body() body: Partial<ProviderInputDto>
+    @Body() body: UpdateProviderDto
   ) {
     return this.providersService.updateProvider(id, body);
   }
@@ -58,23 +62,78 @@ export class AdminController {
     return { ok: true };
   }
 
-  @Post('providers/:id/test')
-  async testProvider(@Param('id', ParseIntPipe) id: number) {
-    const provider = await this.providersService.getById(id);
+  @Post('providers/:id/fetch-models')
+  async fetchAvailableModels(@Param('id', ParseIntPipe) id: number) {
+    const provider = await this.providersService.getProviderRow(id);
+    try {
+      const models = await this.llmService.fetchAvailableModels(
+        provider.base_url,
+        provider.api_key
+      );
+      return { models };
+    } catch (err) {
+      throw new BadRequestException(
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+  }
+
+  // --- Models under Provider ---
+
+  @Post('providers/:id/models')
+  addModel(
+    @Param('id', ParseIntPipe) providerId: number,
+    @Body()
+    body: {
+      modelId: string;
+      displayName?: string;
+      enabled?: boolean;
+      isDefault?: boolean;
+    }
+  ) {
+    return this.providersService.addModelToProvider(providerId, body);
+  }
+
+  @Patch('models/:modelRowId')
+  updateModel(
+    @Param('modelRowId', ParseIntPipe) modelRowId: number,
+    @Body()
+    body: {
+      modelId?: string;
+      displayName?: string;
+      enabled?: boolean;
+      isDefault?: boolean;
+    }
+  ) {
+    return this.providersService.updateModel(modelRowId, body);
+  }
+
+  @Delete('models/:modelRowId')
+  async deleteModel(@Param('modelRowId', ParseIntPipe) modelRowId: number) {
+    await this.providersService.deleteModel(modelRowId);
+    return { ok: true };
+  }
+
+  @Post('models/:modelRowId/test')
+  async testModel(@Param('modelRowId', ParseIntPipe) modelRowId: number) {
+    const resolved =
+      await this.providersService.resolveModelForAdminTest(modelRowId);
     const start = Date.now();
     try {
       const res = await this.llmService.streamChatCompletion(
         [{ role: 'user', content: 'Reply with OK only.' }],
         {
-          baseUrl: provider.base_url,
-          model: provider.model,
-          apiKey: provider.api_key,
+          baseUrl: resolved.baseUrl,
+          model: resolved.modelId,
+          apiKey: resolved.apiKey,
+          protocol: resolved.protocol,
           temperature: 0,
         }
       );
       return {
         ok: true,
         latencyMs: Date.now() - start,
+        protocol: resolved.protocol,
         model: res.model,
         sample: res.content.slice(0, 80),
       };
@@ -82,9 +141,30 @@ export class AdminController {
       return {
         ok: false,
         latencyMs: Date.now() - start,
+        protocol: resolved.protocol,
         error: err instanceof Error ? err.message : String(err),
       };
     }
+  }
+
+  // --- Prompt & Guardrail Settings ---
+
+  @Get('prompt-settings')
+  async getPromptSettings() {
+    const settings = await this.providersService.getPromptSettings();
+    return {
+      ...settings,
+      builtinGuardrail: BUILTIN_GUARDRAIL_PROMPT,
+    };
+  }
+
+  @Patch('prompt-settings')
+  async updatePromptSettings(@Body() body: Partial<PromptSettingsDto>) {
+    const settings = await this.providersService.updatePromptSettings(body);
+    return {
+      ...settings,
+      builtinGuardrail: BUILTIN_GUARDRAIL_PROMPT,
+    };
   }
 
   // --- Users ---

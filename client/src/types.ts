@@ -2,6 +2,7 @@ import type { ThemeMode } from 'md-topo';
 
 export type DocMode = 'dsl' | 'markdown';
 export type UserRole = 'admin' | 'user';
+export type ApiProtocol = 'openai-chat' | 'openai-responses';
 
 export interface AuthUser {
   id: number;
@@ -11,25 +12,41 @@ export interface AuthUser {
 
 export interface PublicModel {
   id: number;
+  providerName: string;
   name: string;
   model: string;
   isDefault: boolean;
   maxRepairRounds: number;
 }
 
+export interface AdminModel {
+  id: number;
+  providerId: number;
+  modelId: string;
+  displayName: string;
+  enabled: boolean;
+  isDefault: boolean;
+  sortOrder: number;
+}
+
 export interface AdminProvider {
   id: number;
   name: string;
   baseUrl: string;
-  model: string;
   apiKeyMasked: string;
   hasApiKey: boolean;
+  protocol: ApiProtocol;
   temperature: number;
   maxRepairRounds: number;
   enabled: boolean;
-  isDefault: boolean;
-  sortOrder: number;
+  models: AdminModel[];
   updatedAt: string;
+}
+
+export interface PromptSettings {
+  guardrailEnabled: boolean;
+  extraSystemPrompt: string;
+  builtinGuardrail: string;
 }
 
 export interface AdminUser {
@@ -90,6 +107,7 @@ export interface GenerateResultPayload {
   content: string;
   explanation: string;
   valid: boolean;
+  refused?: boolean;
   repaired: boolean;
   repairRounds: number;
   validationIssues: ValidationIssue[];
@@ -110,6 +128,7 @@ export interface ChatTurn {
   generatedCode?: string;
   previousCode?: string;
   mode?: DocMode;
+  refused?: boolean;
   repaired?: boolean;
   repairRounds?: number;
   valid?: boolean;

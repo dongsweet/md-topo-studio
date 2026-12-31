@@ -1,7 +1,10 @@
 import type {
+  AdminModel,
   AdminProvider,
   AdminUser,
+  ApiProtocol,
   AuthUser,
+  PromptSettings,
   PublicModel,
   UserRole,
 } from '../types';
@@ -89,26 +92,35 @@ export async function fetchEnabledModelsApi(): Promise<PublicModel[]> {
   return apiRequest('/api/models');
 }
 
-// --- Admin Providers ---
+// --- Admin Providers & Models ---
 
 export async function adminListProvidersApi(): Promise<AdminProvider[]> {
   return apiRequest('/api/admin/providers');
 }
 
-export interface ProviderPayload {
+export interface CreateProviderPayload {
   name: string;
   baseUrl: string;
-  model: string;
-  apiKey?: string;
+  apiKey: string;
+  protocol: ApiProtocol;
   temperature?: number;
   maxRepairRounds?: number;
   enabled?: boolean;
-  isDefault?: boolean;
-  sortOrder?: number;
+  initialModels?: string[];
+}
+
+export interface UpdateProviderPayload {
+  name?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  protocol?: ApiProtocol;
+  temperature?: number;
+  maxRepairRounds?: number;
+  enabled?: boolean;
 }
 
 export async function adminCreateProviderApi(
-  payload: ProviderPayload
+  payload: CreateProviderPayload
 ): Promise<AdminProvider> {
   return apiRequest('/api/admin/providers', {
     method: 'POST',
@@ -118,7 +130,7 @@ export async function adminCreateProviderApi(
 
 export async function adminUpdateProviderApi(
   id: number,
-  payload: Partial<ProviderPayload>
+  payload: UpdateProviderPayload
 ): Promise<AdminProvider> {
   return apiRequest(`/api/admin/providers/${id}`, {
     method: 'PATCH',
@@ -132,15 +144,78 @@ export async function adminDeleteProviderApi(id: number): Promise<{ ok: boolean 
   });
 }
 
-export async function adminTestProviderApi(id: number): Promise<{
+export async function adminFetchProviderModelsApi(
+  id: number
+): Promise<{ models: string[] }> {
+  return apiRequest(`/api/admin/providers/${id}/fetch-models`, {
+    method: 'POST',
+  });
+}
+
+export async function adminAddModelApi(
+  providerId: number,
+  payload: {
+    modelId: string;
+    displayName?: string;
+    enabled?: boolean;
+    isDefault?: boolean;
+  }
+): Promise<AdminModel> {
+  return apiRequest(`/api/admin/providers/${providerId}/models`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function adminUpdateModelApi(
+  modelRowId: number,
+  payload: {
+    modelId?: string;
+    displayName?: string;
+    enabled?: boolean;
+    isDefault?: boolean;
+  }
+): Promise<AdminModel> {
+  return apiRequest(`/api/admin/models/${modelRowId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function adminDeleteModelApi(
+  modelRowId: number
+): Promise<{ ok: boolean }> {
+  return apiRequest(`/api/admin/models/${modelRowId}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function adminTestModelApi(modelRowId: number): Promise<{
   ok: boolean;
   latencyMs: number;
+  protocol?: string;
   model?: string;
   sample?: string;
   error?: string;
 }> {
-  return apiRequest(`/api/admin/providers/${id}/test`, {
+  return apiRequest(`/api/admin/models/${modelRowId}/test`, {
     method: 'POST',
+  });
+}
+
+// --- Admin Prompt & Guardrail Settings ---
+
+export async function adminGetPromptSettingsApi(): Promise<PromptSettings> {
+  return apiRequest('/api/admin/prompt-settings');
+}
+
+export async function adminUpdatePromptSettingsApi(payload: {
+  guardrailEnabled?: boolean;
+  extraSystemPrompt?: string;
+}): Promise<PromptSettings> {
+  return apiRequest('/api/admin/prompt-settings', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
   });
 }
 

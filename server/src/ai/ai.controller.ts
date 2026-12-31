@@ -73,10 +73,10 @@ export class AiController {
       throw new BadRequestException('请输入画图描述或拖入参考图片');
     }
 
-    // Resolve model strictly from admin-configured providers in PostgreSQL
-    const provider = await this.providersService.resolveEnabledProvider(
-      body.providerId
-    );
+    const selectedModelId = body.modelId ?? body.providerId;
+    const resolved =
+      await this.providersService.resolveEnabledModel(selectedModelId);
+    const promptSettings = await this.providersService.getPromptSettings();
     const mode = body.mode === 'markdown' ? 'markdown' : 'dsl';
 
     res.status(200);
@@ -107,13 +107,16 @@ export class AiController {
           currentSource: body.currentSource,
           history: body.history,
           images: body.images,
+          guardrailEnabled: promptSettings.guardrailEnabled,
+          extraSystemPrompt: promptSettings.extraSystemPrompt,
           llmConfig: {
-            baseUrl: provider.base_url,
-            model: provider.model,
-            apiKey: provider.api_key,
-            temperature: provider.temperature,
+            baseUrl: resolved.baseUrl,
+            model: resolved.modelId,
+            apiKey: resolved.apiKey,
+            protocol: resolved.protocol,
+            temperature: resolved.temperature,
           },
-          maxRepairRounds: provider.max_repair_rounds,
+          maxRepairRounds: resolved.maxRepairRounds,
         },
         {
           onStatus: (status) => writeEvent('status', status),
@@ -124,7 +127,7 @@ export class AiController {
 
       writeEvent('result', {
         ...result,
-        model: provider.name,
+        model: `${resolved.providerName} / ${resolved.displayName}`,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

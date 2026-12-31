@@ -273,8 +273,8 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
                 >
                   {models.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.name}
-                      {m.isDefault ? ' (默认)' : ''}
+                      {m.name} ({m.providerName})
+                      {m.isDefault ? ' · 默认' : ''}
                     </option>
                   ))}
                 </select>

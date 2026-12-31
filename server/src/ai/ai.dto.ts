@@ -1,4 +1,5 @@
 export type DocMode = 'dsl' | 'markdown';
+export type ApiProtocol = 'openai-chat' | 'openai-responses';
 
 export type ChatContentPart =
   | { type: 'text'; text: string }
@@ -18,6 +19,7 @@ export interface LlmOverrideConfig {
   baseUrl?: string;
   model?: string;
   apiKey?: string;
+  protocol?: ApiProtocol;
   temperature?: number;
 }
 
@@ -27,9 +29,13 @@ export interface GenerateRequestDto {
   currentSource?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   images?: ImageAttachmentDto[];
+  modelId?: number;
+  /** @deprecated alias for modelId */
   providerId?: number;
   llmConfig?: LlmOverrideConfig;
   maxRepairRounds?: number;
+  extraSystemPrompt?: string;
+  guardrailEnabled?: boolean;
 }
 
 export interface ValidateRequestDto {
@@ -68,6 +74,7 @@ export interface GenerateResultPayload {
   content: string;
   explanation: string;
   valid: boolean;
+  refused?: boolean;
   repaired: boolean;
   repairRounds: number;
   validationIssues: ValidationIssue[];

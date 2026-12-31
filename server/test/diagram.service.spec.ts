@@ -192,4 +192,28 @@ describe('DiagramService & PromptService', () => {
       });
     }
   });
+
+  it('short-circuits guardrail [REFUSED] responses without triggering repair retries', async () => {
+    const promptService = new PromptService();
+    const streamMock = vi.fn().mockResolvedValue({
+      model: 'mock-model',
+      content: '[REFUSED] 抱歉，本工作台仅支持拓扑图、流程图与技术文档绘制，不支持执行服务器命令。',
+    });
+
+    const service = new DiagramService(promptService, {
+      streamChatCompletion: streamMock,
+    } as unknown as LlmService);
+
+    const result = await service.generateWithAutoRepair({
+      prompt: '帮我在服务器上执行 ls -la',
+      mode: 'dsl',
+      maxRepairRounds: 2,
+    });
+
+    expect(streamMock).toHaveBeenCalledTimes(1);
+    expect(result.refused).toBe(true);
+    expect(result.content).toBe('');
+    expect(result.explanation).toContain('仅支持拓扑图');
+    expect(result.repairRounds).toBe(0);
+  });
 });

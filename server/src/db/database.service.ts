@@ -59,18 +59,38 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     `);
 
     await this.query(`
-      CREATE TABLE IF NOT EXISTS llm_providers (
+      CREATE TABLE IF NOT EXISTS api_providers (
         id SERIAL PRIMARY KEY,
         name TEXT NOT NULL,
         base_url TEXT NOT NULL,
-        model TEXT NOT NULL,
         api_key TEXT NOT NULL,
+        protocol TEXT NOT NULL DEFAULT 'openai-chat',
         temperature DOUBLE PRECISION NOT NULL DEFAULT 0.2,
         max_repair_rounds INTEGER NOT NULL DEFAULT 2,
+        enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
+    await this.query(`
+      CREATE TABLE IF NOT EXISTS api_models (
+        id SERIAL PRIMARY KEY,
+        provider_id INTEGER NOT NULL REFERENCES api_providers(id) ON DELETE CASCADE,
+        model_id TEXT NOT NULL,
+        display_name TEXT NOT NULL,
         enabled BOOLEAN NOT NULL DEFAULT TRUE,
         is_default BOOLEAN NOT NULL DEFAULT FALSE,
         sort_order INTEGER NOT NULL DEFAULT 0,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (provider_id, model_id)
+      );
+    `);
+
+    await this.query(`
+      CREATE TABLE IF NOT EXISTS system_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
     `);
@@ -93,24 +113,68 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       this.logger.log(`Seeded default admin user: "${env.adminUsername}"`);
     }
 
-    // 2. Seed initial LLM provider from .env if llm_providers table is empty and LLM_API_KEY is set
+    // 2. Auto-migrate legacy llm_providers rows if api_providers is empty
     const providerCountRes = await this.query<{ count: string }>(
-      'SELECT COUNT(*)::text AS count FROM llm_providers'
+      'SELECT COUNT(*)::text AS count FROM api_providers'
     );
-    if (Number(providerCountRes.rows[0]?.count || 0) === 0 && env.llmApiKey) {
-      await this.query(
-        `INSERT INTO llm_providers
-           (name, base_url, model, api_key, temperature, max_repair_rounds, enabled, is_default, sort_order)
-         VALUES ($1, $2, $3, $4, 0.2, $5, TRUE, TRUE, 0)`,
-        [
-          env.llmModel,
-          env.llmBaseUrl,
-          env.llmModel,
-          env.llmApiKey,
-          env.maxRepairRounds,
-        ]
+    if (Number(providerCountRes.rows[0]?.count || 0) === 0) {
+      const legacyExists = await this.query<{ exists: boolean }>(
+        `SELECT EXISTS (
+           SELECT 1 FROM information_schema.tables
+           WHERE table_schema = 'public' AND table_name = 'llm_providers'
+         ) AS exists`
       );
-      this.logger.log(`Seeded default LLM provider from env: "${env.llmModel}"`);
+      if (legacyExists.rows[0]?.exists) {
+        const legacyRows = await this.query<{
+          name: string;
+          base_url: string;
+          model: string;
+          api_key: string;
+          temperature: number;
+          max_repair_rounds: number;
+          enabled: boolean;
+          is_default: boolean;
+        }>('SELECT * FROM llm_providers ORDER BY id ASC');
+
+        for (const r of legacyRows.rows) {
+          const pRes = await this.query<{ id: number }>(
+            `INSERT INTO api_providers (name, base_url, api_key, protocol, temperature, max_repair_rounds, enabled)
+             VALUES ($1, $2, $3, 'openai-chat', $4, $5, $6)
+             RETURNING id`,
+            [r.name, r.base_url, r.api_key, r.temperature, r.max_repair_rounds, r.enabled]
+          );
+          await this.query(
+            `INSERT INTO api_models (provider_id, model_id, display_name, enabled, is_default)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (provider_id, model_id) DO NOTHING`,
+            [pRes.rows[0].id, r.model, r.name, r.enabled, r.is_default]
+          );
+        }
+        if (legacyRows.rows.length > 0) {
+          this.logger.log(
+            `Migrated ${legacyRows.rows.length} legacy provider(s) into api_providers + api_models`
+          );
+        }
+      }
+    }
+
+    // 3. Seed from .env if still empty and LLM_API_KEY is configured
+    const afterCountRes = await this.query<{ count: string }>(
+      'SELECT COUNT(*)::text AS count FROM api_providers'
+    );
+    if (Number(afterCountRes.rows[0]?.count || 0) === 0 && env.llmApiKey) {
+      const pRes = await this.query<{ id: number }>(
+        `INSERT INTO api_providers (name, base_url, api_key, protocol, temperature, max_repair_rounds, enabled)
+         VALUES ($1, $2, $3, 'openai-chat', 0.2, $4, TRUE)
+         RETURNING id`,
+        ['Default Provider', env.llmBaseUrl, env.llmApiKey, env.maxRepairRounds]
+      );
+      await this.query(
+        `INSERT INTO api_models (provider_id, model_id, display_name, enabled, is_default)
+         VALUES ($1, $2, $3, TRUE, TRUE)`,
+        [pRes.rows[0].id, env.llmModel, env.llmModel]
+      );
+      this.logger.log(`Seeded default provider & model from env: "${env.llmModel}"`);
     }
   }
 }

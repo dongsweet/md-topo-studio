@@ -289,7 +289,7 @@ export default function App() {
         onDelta: (chunk) => setLiveStreamText((t) => t + chunk),
       });
 
-      if (result.content) {
+      if (!result.refused && result.content) {
         updateActiveContent(result.content, true);
       }
 
@@ -301,9 +301,10 @@ export default function App() {
           (result.mode === 'dsl'
             ? '已根据你的描述更新拓扑图源码并刷新预览。'
             : '已生成并应用 Markdown 技术文档。'),
-        generatedCode: result.content,
-        previousCode: prevSource,
+        generatedCode: result.refused ? undefined : result.content,
+        previousCode: result.refused ? undefined : prevSource,
         mode: result.mode,
+        refused: result.refused,
         repaired: result.repaired,
         repairRounds: result.repairRounds,
         valid: result.valid,

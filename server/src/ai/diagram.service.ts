@@ -18,6 +18,7 @@ export interface GenerateCallbacks {
 }
 
 const FENCE_RE = /```[ \t]*(mdtopo|mdplot)(?:[^\r\n]*)\r?\n([\s\S]*?)```/gi;
+const REFUSED_PREFIX_RE = /^\[REFUSED\]\s*/i;
 
 @Injectable()
 export class DiagramService {
@@ -33,7 +34,6 @@ export class DiagramService {
     const trimmed = rawText.trim();
 
     if (mode === 'markdown') {
-      // Unwrap accidental outer ```markdown ... ``` wrapper if the entire reply is wrapped
       const outerMd = trimmed.match(/^```(?:markdown|md)\r?\n([\s\S]*?)\r?\n```$/i);
       const mdContent = outerMd ? outerMd[1].trim() : trimmed;
       return {
@@ -42,7 +42,6 @@ export class DiagramService {
       };
     }
 
-    // DSL mode: extract ```mdtopo block
     FENCE_RE.lastIndex = 0;
     const match = FENCE_RE.exec(trimmed);
     if (match) {
@@ -53,7 +52,6 @@ export class DiagramService {
       return { content: code, explanation };
     }
 
-    // Fallback: any generic code fence
     const genericFence = trimmed.match(/```[ \t]*\w*\r?\n([\s\S]*?)```/);
     if (genericFence) {
       const code = genericFence[1].trim();
@@ -91,7 +89,6 @@ export class DiagramService {
       }
     }
 
-    // Markdown mode: validate every ```mdtopo / ```mdplot block
     FENCE_RE.lastIndex = 0;
     let match: RegExpExecArray | null;
     let blockIndex = 0;
@@ -130,6 +127,8 @@ export class DiagramService {
       currentSource: dto.currentSource,
       history: dto.history,
       images: dto.images,
+      guardrailEnabled: dto.guardrailEnabled,
+      extraSystemPrompt: dto.extraSystemPrompt,
     });
 
     let repairRounds = 0;
@@ -158,12 +157,37 @@ export class DiagramService {
       const completion = await this.llmService.streamChatCompletion(
         messages,
         dto.llmConfig,
-        // Stream raw deltas on initial attempt; on repair attempts emit status clearly
         isRepair ? undefined : callbacks.onDelta,
         signal
       );
 
       lastModel = completion.model;
+
+      // Guardrail refusal short-circuit: skip syntax validation & repair retries
+      const rawTrimmed = completion.content.trim();
+      if (attempt === 0 && REFUSED_PREFIX_RE.test(rawTrimmed)) {
+        const refusalText =
+          rawTrimmed.replace(REFUSED_PREFIX_RE, '').trim() ||
+          '抱歉，本工作台仅支持拓扑图、流程图与技术 Markdown 文档的绘制与修改。';
+        callbacks.onStatus?.({
+          phase: 'done',
+          round: 0,
+          maxRounds: maxRepairRounds,
+          message: '已触发话题与安全护栏',
+        });
+        return {
+          mode: dto.mode,
+          content: '',
+          explanation: refusalText,
+          valid: true,
+          refused: true,
+          repaired: false,
+          repairRounds: 0,
+          validationIssues: [],
+          model: lastModel,
+        };
+      }
+
       const extracted = this.extractOutput(completion.content, dto.mode);
       lastContent = extracted.content;
       lastExplanation = extracted.explanation;
@@ -200,7 +224,6 @@ export class DiagramService {
         };
       }
 
-      // Append assistant output + repair feedback for next round
       if (attempt < maxRepairRounds) {
         repairRounds = attempt + 1;
         messages.push({ role: 'assistant', content: completion.content });
