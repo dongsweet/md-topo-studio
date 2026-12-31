@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  Logger,
   Post,
   Req,
   Res,
@@ -19,6 +20,8 @@ import { PromptService } from './prompt.service';
 
 @Controller()
 export class AiController {
+  private readonly logger = new Logger(AiController.name);
+
   constructor(
     private readonly diagramService: DiagramService,
     private readonly promptService: PromptService,
@@ -84,6 +87,10 @@ export class AiController {
       await this.providersService.resolveEnabledModel(selectedModelId);
     const promptSettings = await this.providersService.getPromptSettings();
     const mode = body.mode === 'markdown' ? 'markdown' : 'dsl';
+
+    this.logger.log(
+      `AI generate request: user=${userId} docId=${docId ?? 'none'} mode=${mode} model=${resolved.providerName}/${resolved.modelId}`
+    );
 
     // Persist the user's turn immediately if bound to a cloud document
     if (docId) {

@@ -1,5 +1,13 @@
 import React from 'react';
-import { CopyPlus, FileCode2, FileText, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import {
+  CopyPlus,
+  FileCode2,
+  FileText,
+  MessageSquare,
+  Plus,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react';
 import type { DocMode, StudioDoc } from '../types';
 
 interface DocSidebarProps {
@@ -71,6 +79,15 @@ export const DocSidebar: React.FC<DocSidebarProps> = ({
                 <span className="text-xs truncate" title={doc.name}>
                   {doc.name}
                 </span>
+                {typeof doc.messageCount === 'number' && doc.messageCount > 0 && (
+                  <span
+                    className="inline-flex items-center gap-0.5 text-[10px] px-1 py-0.2 rounded bg-slate-200/80 dark:bg-slate-700/80 text-slate-500 dark:text-slate-300 shrink-0"
+                    title={`已保存 ${doc.messageCount} 条对话消息`}
+                  >
+                    <MessageSquare className="w-2.5 h-2.5" />
+                    {doc.messageCount}
+                  </span>
+                )}
               </div>
 
               <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">

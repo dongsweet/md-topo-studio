@@ -37,23 +37,78 @@ import {
   downloadSvgString,
   sanitizeFilename,
 } from './utils/export';
+import { PRESETS } from './utils/presets';
 import { loadUiPrefs, saveUiPrefs } from './utils/storage';
 
 const LAST_ACTIVE_DOC_KEY = 'md-topo-studio.last-doc.v1';
+const LEGACY_WORKSPACE_KEY = 'md-topo-studio.workspace.v1';
 
-function getLastActiveDocId(): string | null {
+function getLastActiveDocId(userId: number): string | null {
   try {
-    return window.localStorage.getItem(LAST_ACTIVE_DOC_KEY);
+    return window.localStorage.getItem(`${LAST_ACTIVE_DOC_KEY}.${userId}`);
   } catch {
     return null;
   }
 }
 
-function saveLastActiveDocId(id: string): void {
+function saveLastActiveDocId(userId: number, id: string): void {
   try {
-    window.localStorage.setItem(LAST_ACTIVE_DOC_KEY, id);
+    window.localStorage.setItem(`${LAST_ACTIVE_DOC_KEY}.${userId}`, id);
   } catch {
     // ignore
+  }
+}
+
+/** One-time automatic migration of any custom/modified legacy localStorage docs into PostgreSQL */
+async function migrateLegacyLocalDocsIfNeeded(
+  userId: number,
+  cloudDocs: StudioDoc[]
+): Promise<StudioDoc[]> {
+  const flagKey = `md-topo-studio.legacy-migrated.v1.${userId}`;
+  try {
+    if (window.localStorage.getItem(flagKey) === '1') return cloudDocs;
+    const raw = window.localStorage.getItem(LEGACY_WORKSPACE_KEY);
+    if (!raw) {
+      window.localStorage.setItem(flagKey, '1');
+      return cloudDocs;
+    }
+
+    const parsed = JSON.parse(raw) as { docs?: StudioDoc[] };
+    if (!Array.isArray(parsed.docs) || parsed.docs.length === 0) {
+      window.localStorage.setItem(flagKey, '1');
+      return cloudDocs;
+    }
+
+    const presetContents = new Set(PRESETS.map((p) => p.content.trim()));
+    const cloudContents = new Set(cloudDocs.map((d) => d.content.trim()));
+
+    const toImport = parsed.docs.filter((d) => {
+      const trimmed = d.content?.trim();
+      if (!trimmed) return false;
+      if (cloudContents.has(trimmed)) return false;
+      // Skip untouched default presets
+      if (d.builtinId && presetContents.has(trimmed)) return false;
+      return true;
+    });
+
+    const imported: StudioDoc[] = [];
+    for (const oldDoc of toImport) {
+      try {
+        const created = await createDocApi({
+          name: oldDoc.name || '迁移的本地文档',
+          mode: oldDoc.mode === 'markdown' ? 'markdown' : 'dsl',
+          content: oldDoc.content,
+        });
+        imported.push(created);
+      } catch {
+        // ignore single failure
+      }
+    }
+
+    window.localStorage.setItem(flagKey, '1');
+    return imported.length > 0 ? [...imported, ...cloudDocs] : cloudDocs;
+  } catch {
+    return cloudDocs;
   }
 }
 
@@ -70,6 +125,7 @@ export default function App() {
   const [docsLoading, setDocsLoading] = useState(false);
 
   const [uiPrefs, setUiPrefs] = useState<UiPrefs>(() => loadUiPrefs());
+  const [focusPreview, setFocusPreview] = useState(false);
 
   const [saveStatus, setSaveStatus] = useState('已存云端');
   const [lastSvg, setLastSvg] = useState('');
@@ -85,6 +141,7 @@ export default function App() {
   const [liveStreamText, setLiveStreamText] = useState('');
   const abortRef = useRef<AbortController | null>(null);
   const saveTimerRef = useRef<number | undefined>(undefined);
+  const pendingSaveRef = useRef<{ docId: string; content: string } | null>(null);
 
   const activeDoc = docs.find((d) => d.id === activeDocId) ?? docs[0] ?? null;
   const activeTurns = activeDoc ? (chatsByDoc[activeDoc.id] ?? []) : [];
@@ -94,6 +151,62 @@ export default function App() {
     document.documentElement.classList.toggle('dark', uiPrefs.theme === 'dark');
     saveUiPrefs(uiPrefs);
   }, [uiPrefs]);
+
+  // Press Escape to exit full-screen preview focus mode
+  useEffect(() => {
+    if (!focusPreview) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFocusPreview(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [focusPreview]);
+
+  // Flush any pending unsaved document edits immediately
+  const flushPendingSave = useCallback(async (useKeepalive = false) => {
+    const pending = pendingSaveRef.current;
+    if (!pending) return;
+    pendingSaveRef.current = null;
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = undefined;
+    }
+
+    if (useKeepalive) {
+      const token = getAuthToken();
+      try {
+        fetch(`/api/docs/${encodeURIComponent(pending.docId)}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ content: pending.content }),
+          keepalive: true,
+        });
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    setSaveStatus('保存中…');
+    try {
+      await updateDocApi(pending.docId, { content: pending.content });
+      setSaveStatus('已存云端');
+    } catch {
+      setSaveStatus('保存失败');
+    }
+  }, []);
+
+  // Flush pending edits when user closes or refreshes tab
+  useEffect(() => {
+    const onUnload = () => {
+      void flushPendingSave(true);
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, [flushPendingSave]);
 
   // Verify existing JWT on mount
   useEffect(() => {
@@ -108,20 +221,21 @@ export default function App() {
       .finally(() => setAuthChecked(true));
   }, []);
 
-  // Load user's cloud documents when logged in
+  // Load user's cloud documents when logged in (+ migrate legacy localStorage docs once)
   const loadUserDocs = useCallback(async () => {
     if (!user) return;
     setDocsLoading(true);
     try {
-      const list = await listDocsApi();
-      setDocs(list);
-      const savedId = getLastActiveDocId();
+      const cloudList = await listDocsApi();
+      const mergedList = await migrateLegacyLocalDocsIfNeeded(user.id, cloudList);
+      setDocs(mergedList);
+      const savedId = getLastActiveDocId(user.id);
       const targetId =
-        savedId && list.some((d) => d.id === savedId)
+        savedId && mergedList.some((d) => d.id === savedId)
           ? savedId
-          : (list[0]?.id ?? '');
+          : (mergedList[0]?.id ?? '');
       setActiveDocId(targetId);
-      if (targetId) saveLastActiveDocId(targetId);
+      if (targetId) saveLastActiveDocId(user.id, targetId);
     } catch (err) {
       setSaveStatus(
         `加载文档失败：${err instanceof Error ? err.message : String(err)}`
@@ -145,6 +259,11 @@ export default function App() {
       .then((turns) => {
         if (cancelled) return;
         setChatsByDoc((prev) => ({ ...prev, [activeDocId]: turns }));
+        setDocs((prev) =>
+          prev.map((d) =>
+            d.id === activeDocId ? { ...d, messageCount: turns.length } : d
+          )
+        );
       })
       .catch(() => {
         // ignore fetch errors
@@ -183,6 +302,7 @@ export default function App() {
 
   const openAdmin = () => {
     if (user?.role !== 'admin') return;
+    void flushPendingSave();
     window.history.pushState(null, '', '/admin');
     setView('admin');
   };
@@ -193,6 +313,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    void flushPendingSave(true);
     setAuthToken(null);
     setUser(null);
     setModels([]);
@@ -204,22 +325,29 @@ export default function App() {
   };
 
   const selectDoc = (id: string) => {
+    if (id === activeDocId) return;
+    void flushPendingSave();
     setActiveDocId(id);
-    saveLastActiveDocId(id);
+    if (user) saveLastActiveDocId(user.id, id);
   };
 
   const persistDocPatchDebounced = useCallback(
-    (docId: string, patch: { content?: string }) => {
+    (docId: string, content: string) => {
+      pendingSaveRef.current = { docId, content };
       setSaveStatus('保存中…');
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(async () => {
+        const current = pendingSaveRef.current;
+        if (!current || current.docId !== docId) return;
+        pendingSaveRef.current = null;
+        saveTimerRef.current = undefined;
         try {
-          await updateDocApi(docId, patch);
+          await updateDocApi(docId, { content: current.content });
           setSaveStatus('已存云端');
         } catch {
           setSaveStatus('保存失败');
         }
-      }, 400);
+      }, 350);
     },
     []
   );
@@ -230,7 +358,13 @@ export default function App() {
       patch: { name?: string; mode?: DocMode; content?: string },
       label = '已存云端'
     ) => {
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      if (pendingSaveRef.current?.docId === docId) {
+        pendingSaveRef.current = null;
+      }
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = undefined;
+      }
       setSaveStatus('保存中…');
       try {
         await updateDocApi(docId, patch);
@@ -254,7 +388,7 @@ export default function App() {
       if (immediate) {
         void persistDocPatchNow(docId, { content: nextContent }, '已更新云端');
       } else {
-        persistDocPatchDebounced(docId, { content: nextContent });
+        persistDocPatchDebounced(docId, nextContent);
       }
     },
     [activeDoc, persistDocPatchDebounced, persistDocPatchNow]
@@ -283,10 +417,12 @@ export default function App() {
   };
 
   const handleCreateDoc = async (mode: DocMode) => {
+    await flushPendingSave();
     try {
       const created = await createDocApi({ mode });
-      setDocs((prev) => [created, ...prev]);
-      selectDoc(created.id);
+      setDocs((prev) => [{ ...created, messageCount: 0 }, ...prev]);
+      setActiveDocId(created.id);
+      if (user) saveLastActiveDocId(user.id, created.id);
       setChatsByDoc((prev) => ({ ...prev, [created.id]: [] }));
       setSaveStatus('已新建');
     } catch (err) {
@@ -295,15 +431,17 @@ export default function App() {
   };
 
   const handleDuplicateDoc = async (id: string) => {
+    await flushPendingSave();
     try {
       const copy = await duplicateDocApi(id);
       setDocs((prev) => {
         const idx = prev.findIndex((d) => d.id === id);
         const next = [...prev];
-        next.splice(idx + 1, 0, copy);
+        next.splice(idx + 1, 0, { ...copy, messageCount: 0 });
         return next;
       });
-      selectDoc(copy.id);
+      setActiveDocId(copy.id);
+      if (user) saveLastActiveDocId(user.id, copy.id);
       setChatsByDoc((prev) => ({ ...prev, [copy.id]: [] }));
       setSaveStatus('已复制');
     } catch (err) {
@@ -312,6 +450,9 @@ export default function App() {
   };
 
   const handleDeleteDoc = async (id: string) => {
+    if (pendingSaveRef.current?.docId === id) {
+      pendingSaveRef.current = null;
+    }
     try {
       await deleteDocApi(id);
       const remaining = docs.filter((d) => d.id !== id);
@@ -320,7 +461,8 @@ export default function App() {
       } else {
         setDocs(remaining);
         if (activeDocId === id) {
-          selectDoc(remaining[0].id);
+          setActiveDocId(remaining[0].id);
+          if (user) saveLastActiveDocId(user.id, remaining[0].id);
         }
       }
       setChatsByDoc((prev) => {
@@ -354,6 +496,9 @@ export default function App() {
     try {
       await clearDocMessagesApi(docId);
       setChatsByDoc((prev) => ({ ...prev, [docId]: [] }));
+      setDocs((prev) =>
+        prev.map((d) => (d.id === docId ? { ...d, messageCount: 0 } : d))
+      );
     } catch (err) {
       alert(err instanceof Error ? err.message : String(err));
     }
@@ -396,6 +541,7 @@ export default function App() {
     images: ImageAttachment[] = []
   ) => {
     if (!activeDoc) return;
+    await flushPendingSave();
     const docId = activeDoc.id;
     const prevSource = activeDoc.content;
     const displayPrompt =
@@ -451,11 +597,24 @@ export default function App() {
         setDocs((prev) =>
           prev.map((d) =>
             d.id === docId
-              ? { ...d, content: result.content, updatedAt: Date.now() }
+              ? {
+                  ...d,
+                  content: result.content,
+                  updatedAt: Date.now(),
+                  messageCount: (d.messageCount ?? 0) + 2,
+                }
               : d
           )
         );
         setSaveStatus('已存云端');
+      } else {
+        setDocs((prev) =>
+          prev.map((d) =>
+            d.id === docId
+              ? { ...d, messageCount: (d.messageCount ?? 0) + 2 }
+              : d
+          )
+        );
       }
 
       const assistantTurn: ChatTurn = {
@@ -568,8 +727,8 @@ export default function App() {
     );
   }
 
-  const hasLeftTopPanes =
-    uiPrefs.sidebarOpen || uiPrefs.chatOpen || uiPrefs.editorOpen;
+  const showLeftWorkbench =
+    !focusPreview && (uiPrefs.sidebarOpen || uiPrefs.chatOpen || uiPrefs.editorOpen);
 
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden">
@@ -578,23 +737,28 @@ export default function App() {
         docName={activeDoc.name}
         docMode={activeDoc.mode}
         saveStatus={saveStatus}
-        sidebarOpen={uiPrefs.sidebarOpen}
-        chatOpen={uiPrefs.chatOpen}
-        editorOpen={uiPrefs.editorOpen}
+        sidebarOpen={!focusPreview && uiPrefs.sidebarOpen}
+        chatOpen={!focusPreview && uiPrefs.chatOpen}
+        editorOpen={!focusPreview && uiPrefs.editorOpen}
+        focusPreview={focusPreview}
         showPorts={uiPrefs.showPorts}
         theme={uiPrefs.theme}
         hasSvg={Boolean(lastSvg)}
         exportingPng={exportingPng}
         copied={copied}
-        onToggleSidebar={() =>
-          setUiPrefs((p) => ({ ...p, sidebarOpen: !p.sidebarOpen }))
-        }
-        onToggleChat={() =>
-          setUiPrefs((p) => ({ ...p, chatOpen: !p.chatOpen }))
-        }
-        onToggleEditor={() =>
-          setUiPrefs((p) => ({ ...p, editorOpen: !p.editorOpen }))
-        }
+        onToggleSidebar={() => {
+          setFocusPreview(false);
+          setUiPrefs((p) => ({ ...p, sidebarOpen: !p.sidebarOpen }));
+        }}
+        onToggleChat={() => {
+          setFocusPreview(false);
+          setUiPrefs((p) => ({ ...p, chatOpen: !p.chatOpen }));
+        }}
+        onToggleEditor={() => {
+          setFocusPreview(false);
+          setUiPrefs((p) => ({ ...p, editorOpen: !p.editorOpen }));
+        }}
+        onToggleFocusPreview={() => setFocusPreview((f) => !f)}
         onRenameDoc={handleRenameDoc}
         onSwitchMode={handleSwitchMode}
         onTogglePorts={() =>
@@ -615,7 +779,7 @@ export default function App() {
 
       <main className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left workbench container: 3 columns on top + full-width taller AI Prompt Composer across the bottom */}
-        {hasLeftTopPanes && (
+        {showLeftWorkbench && (
           <div className="flex flex-col shrink-0 min-h-0 border-r border-slate-200 dark:border-slate-800 max-w-[75vw]">
             <div className="flex-1 min-h-0 flex overflow-hidden">
               {uiPrefs.sidebarOpen && (
@@ -675,6 +839,7 @@ export default function App() {
                     <textarea
                       value={activeDoc.content}
                       onChange={(e) => updateActiveContent(e.target.value)}
+                      onBlur={() => void flushPendingSave()}
                       onKeyDown={(e) => {
                         if (e.key === 'Tab') {
                           e.preventDefault();
@@ -734,13 +899,15 @@ export default function App() {
           </div>
         )}
 
-        {/* Right Preview Canvas (full height) */}
+        {/* Right Preview Canvas (full height; expands 100% when focusPreview is enabled) */}
         <PreviewPane
           docName={activeDoc.name}
           mode={activeDoc.mode}
           source={activeDoc.content}
           theme={uiPrefs.theme}
           showPorts={uiPrefs.showPorts}
+          focusPreview={focusPreview}
+          onToggleFocusPreview={() => setFocusPreview((f) => !f)}
           onRenderStateChange={handleRenderStateChange}
         />
       </main>

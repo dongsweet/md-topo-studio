@@ -26,6 +26,7 @@ export interface StudioDocDto {
   content: string;
   updatedAt: number;
   builtinId?: string;
+  messageCount?: number;
 }
 
 export interface ChatMessageRow {
@@ -73,8 +74,12 @@ export class DocsService {
   }
 
   async listUserDocs(userId: number): Promise<StudioDocDto[]> {
-    const res = await this.db.query<DocRow>(
-      'SELECT * FROM user_documents WHERE user_id = $1 ORDER BY updated_at DESC, created_at DESC',
+    const res = await this.db.query<DocRow & { message_count: string }>(
+      `SELECT d.*,
+              (SELECT COUNT(*)::text FROM chat_messages m WHERE m.doc_id = d.id) AS message_count
+       FROM user_documents d
+       WHERE d.user_id = $1
+       ORDER BY d.updated_at DESC, d.created_at DESC`,
       [userId]
     );
 
@@ -82,7 +87,10 @@ export class DocsService {
       return this.seedBuiltinsForUser(userId);
     }
 
-    return res.rows.map((r) => this.toDocDto(r));
+    return res.rows.map((r) => ({
+      ...this.toDocDto(r),
+      messageCount: Number(r.message_count || 0),
+    }));
   }
 
   async seedBuiltinsForUser(userId: number): Promise<StudioDocDto[]> {

@@ -6,6 +6,8 @@ import {
   Download,
   FileImage,
   LogOut,
+  Maximize2,
+  Minimize2,
   Moon,
   PanelLeft,
   Shield,
@@ -24,6 +26,7 @@ interface TopBarProps {
   sidebarOpen: boolean;
   chatOpen: boolean;
   editorOpen: boolean;
+  focusPreview: boolean;
   showPorts: boolean;
   theme: ThemeMode;
   hasSvg: boolean;
@@ -32,6 +35,7 @@ interface TopBarProps {
   onToggleSidebar: () => void;
   onToggleChat: () => void;
   onToggleEditor: () => void;
+  onToggleFocusPreview: () => void;
   onRenameDoc: (nextName: string) => void;
   onSwitchMode: (mode: DocMode) => void;
   onTogglePorts: () => void;
@@ -51,6 +55,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   sidebarOpen,
   chatOpen,
   editorOpen,
+  focusPreview,
   showPorts,
   theme,
   hasSvg,
@@ -59,6 +64,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleSidebar,
   onToggleChat,
   onToggleEditor,
+  onToggleFocusPreview,
   onRenameDoc,
   onSwitchMode,
   onTogglePorts,
@@ -130,12 +136,26 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           type="button"
-          className={toggleBtnClass(editorOpen)}
+          className={toggleBtnClass(!focusPreview && editorOpen)}
           onClick={onToggleEditor}
-          title="显示/隐藏源码编辑区（纯预览模式）"
+          title="显示/隐藏源码编辑区"
         >
           <Code2 className="w-3.5 h-3.5" />
           <span className="hidden md:inline">源码</span>
+        </button>
+
+        <button
+          type="button"
+          className={toggleBtnClass(focusPreview)}
+          onClick={onToggleFocusPreview}
+          title={focusPreview ? '恢复左侧工作区 (Esc)' : '一键收起左侧，全屏看大图'}
+        >
+          {focusPreview ? (
+            <Minimize2 className="w-3.5 h-3.5" />
+          ) : (
+            <Maximize2 className="w-3.5 h-3.5" />
+          )}
+          <span className="hidden lg:inline">{focusPreview ? '展开左侧' : '看大图'}</span>
         </button>
       </div>
 

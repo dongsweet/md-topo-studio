@@ -64,6 +64,7 @@ export interface StudioDoc {
   content: string;
   updatedAt: number;
   builtinId?: string;
+  messageCount?: number;
 }
 
 export interface WorkspaceState {
