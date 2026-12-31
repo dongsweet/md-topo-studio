@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { renderMdTopo } from 'md-topo';
 import { AdminConsole } from './components/AdminConsole';
 import { AiChatPane } from './components/AiChatPane';
 import { DocSidebar } from './components/DocSidebar';
@@ -6,7 +7,10 @@ import { LoginView } from './components/LoginView';
 import { PreviewPane } from './components/PreviewPane';
 import { PromptComposer } from './components/PromptComposer';
 import { TopBar } from './components/TopBar';
-import { streamGenerateDiagram } from './services/aiClient';
+import {
+  streamGenerateDiagram,
+  streamPolishDiagram,
+} from './services/aiClient';
 import {
   clearDocMessagesApi,
   createDocApi,
@@ -36,6 +40,7 @@ import {
   downloadPngFromSvg,
   downloadSvgString,
   sanitizeFilename,
+  svgToPngDataUrl,
 } from './utils/export';
 import { PRESETS } from './utils/presets';
 import { loadUiPrefs, saveUiPrefs } from './utils/storage';
@@ -693,6 +698,117 @@ export default function App() {
         ...prev,
         [docId]: [...(prev[docId] ?? []), assistantTurn],
       }));
+
+      // Stage 2: Automatic Visual Self-Critique & Polish pass (when autoPolish is ON and draft is valid DSL)
+      if (
+        uiPrefs.autoPolish &&
+        docMode === 'dsl' &&
+        !result.refused &&
+        result.valid &&
+        result.content &&
+        !controller.signal.aborted
+      ) {
+        setGeneratingByDoc((prev) =>
+          prev[docId]
+            ? {
+                ...prev,
+                [docId]: {
+                  status: {
+                    phase: 'generating',
+                    round: 1,
+                    maxRounds: 1,
+                    message: '初稿已完成，正在渲染成品图并启动视觉审图美化…',
+                  },
+                  streamText: '',
+                },
+              }
+            : prev
+        );
+
+        let renderedImageDataUrl: string | undefined;
+        try {
+          const showPortsOption =
+            uiPrefs.portsMode === 'auto' ? undefined : uiPrefs.portsMode === 'show';
+          const { svg } = renderMdTopo(result.content, {
+            theme: uiPrefs.theme,
+            showPorts: showPortsOption,
+          });
+          renderedImageDataUrl = await svgToPngDataUrl(svg, uiPrefs.theme, 1400);
+        } catch {
+          // Proceed with geometry-audit polish even if canvas capture fails
+        }
+
+        const polished = await streamPolishDiagram({
+          docId,
+          mode: docMode,
+          currentSource: result.content,
+          userGoal: displayPrompt,
+          renderedImageDataUrl,
+          providerId: uiPrefs.selectedProviderId,
+          saveUserTurn: false,
+          signal: controller.signal,
+          onStatus: (s) =>
+            setGeneratingByDoc((prev) =>
+              prev[docId] ? { ...prev, [docId]: { ...prev[docId], status: s } } : prev
+            ),
+          onDelta: (chunk) =>
+            setGeneratingByDoc((prev) =>
+              prev[docId]
+                ? {
+                    ...prev,
+                    [docId]: {
+                      ...prev[docId],
+                      streamText: prev[docId].streamText + chunk,
+                    },
+                  }
+                : prev
+            ),
+        });
+
+        if (!polished.unchanged && polished.valid && polished.content) {
+          setDocs((prev) =>
+            prev.map((d) =>
+              d.id === docId
+                ? {
+                    ...d,
+                    content: polished.content,
+                    updatedAt: Date.now(),
+                    messageCount: (d.messageCount ?? 0) + 1,
+                  }
+                : d
+            )
+          );
+          setSaveStatus('已审图优化并存云端');
+        } else {
+          setDocs((prev) =>
+            prev.map((d) =>
+              d.id === docId
+                ? { ...d, messageCount: (d.messageCount ?? 0) + 1 }
+                : d
+            )
+          );
+        }
+
+        const polishTurn: ChatTurn = {
+          id: `p_${Date.now()}`,
+          role: 'assistant',
+          content: polished.explanation,
+          generatedCode: polished.unchanged ? undefined : polished.content,
+          previousCode: polished.unchanged ? undefined : result.content,
+          mode: polished.mode,
+          repaired: polished.repaired,
+          repairRounds: polished.repairRounds,
+          valid: polished.valid,
+          validationIssues: polished.validationIssues,
+          model: polished.model,
+          timestamp: Date.now(),
+        };
+
+        setChatsByDoc((prev) => ({
+          ...prev,
+          [docId]: [...(prev[docId] ?? []), polishTurn],
+        }));
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const errTurn: ChatTurn = {
@@ -704,6 +820,149 @@ export default function App() {
       setChatsByDoc((prev) => ({
         ...prev,
         [docId]: [...(prev[docId] ?? []), errTurn],
+      }));
+    } finally {
+      generatingIdsRef.current.delete(docId);
+      delete abortByDocRef.current[docId];
+      setGeneratingByDoc((prev) => {
+        const next = { ...prev };
+        delete next[docId];
+        return next;
+      });
+    }
+  };
+
+  const handlePolishCurrent = async () => {
+    if (!activeDoc || activeDoc.mode !== 'dsl') return;
+    const docId = activeDoc.id;
+    if (generatingIdsRef.current.has(docId)) return;
+
+    await flushPendingSave();
+    const currentSource = activeDoc.content;
+
+    const userTurn: ChatTurn = {
+      id: `up_${Date.now()}`,
+      role: 'user',
+      content: '✨ 请结合成品渲染图与排版体检结果，自动审图并优化布局与可读性。',
+      timestamp: Date.now(),
+    };
+
+    setChatsByDoc((prev) => ({
+      ...prev,
+      [docId]: [...(prev[docId] ?? []), userTurn],
+    }));
+
+    generatingIdsRef.current.add(docId);
+    setGeneratingByDoc((prev) => ({
+      ...prev,
+      [docId]: {
+        status: {
+          phase: 'generating',
+          round: 0,
+          maxRounds: 1,
+          message: '正在渲染成品图并启动视觉审图美化…',
+        },
+        streamText: '',
+      },
+    }));
+
+    const controller = new AbortController();
+    abortByDocRef.current[docId] = controller;
+
+    try {
+      let renderedImageDataUrl: string | undefined;
+      try {
+        const showPortsOption =
+          uiPrefs.portsMode === 'auto' ? undefined : uiPrefs.portsMode === 'show';
+        const { svg } = renderMdTopo(currentSource, {
+          theme: uiPrefs.theme,
+          showPorts: showPortsOption,
+        });
+        renderedImageDataUrl = await svgToPngDataUrl(svg, uiPrefs.theme, 1400);
+      } catch {
+        // Proceed with geometry audit fallback
+      }
+
+      const polished = await streamPolishDiagram({
+        docId,
+        mode: 'dsl',
+        currentSource,
+        renderedImageDataUrl,
+        providerId: uiPrefs.selectedProviderId,
+        saveUserTurn: true,
+        signal: controller.signal,
+        onStatus: (s) =>
+          setGeneratingByDoc((prev) =>
+            prev[docId] ? { ...prev, [docId]: { ...prev[docId], status: s } } : prev
+          ),
+        onDelta: (chunk) =>
+          setGeneratingByDoc((prev) =>
+            prev[docId]
+              ? {
+                  ...prev,
+                  [docId]: {
+                    ...prev[docId],
+                    streamText: prev[docId].streamText + chunk,
+                  },
+                }
+              : prev
+          ),
+      });
+
+      if (!polished.unchanged && polished.valid && polished.content) {
+        setDocs((prev) =>
+          prev.map((d) =>
+            d.id === docId
+              ? {
+                  ...d,
+                  content: polished.content,
+                  updatedAt: Date.now(),
+                  messageCount: (d.messageCount ?? 0) + 2,
+                }
+              : d
+          )
+        );
+        setSaveStatus('已审图优化并存云端');
+      } else {
+        setDocs((prev) =>
+          prev.map((d) =>
+            d.id === docId ? { ...d, messageCount: (d.messageCount ?? 0) + 2 } : d
+          )
+        );
+      }
+
+      const polishTurn: ChatTurn = {
+        id: `ap_${Date.now()}`,
+        role: 'assistant',
+        content: polished.explanation,
+        generatedCode: polished.unchanged ? undefined : polished.content,
+        previousCode: polished.unchanged ? undefined : currentSource,
+        mode: polished.mode,
+        repaired: polished.repaired,
+        repairRounds: polished.repairRounds,
+        valid: polished.valid,
+        validationIssues: polished.validationIssues,
+        model: polished.model,
+        timestamp: Date.now(),
+      };
+
+      setChatsByDoc((prev) => ({
+        ...prev,
+        [docId]: [...(prev[docId] ?? []), polishTurn],
+      }));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setChatsByDoc((prev) => ({
+        ...prev,
+        [docId]: [
+          ...(prev[docId] ?? []),
+          {
+            id: `ep_${Date.now()}`,
+            role: 'assistant',
+            content: `看图美化失败：${msg}`,
+            timestamp: Date.now(),
+          },
+        ],
       }));
     } finally {
       generatingIdsRef.current.delete(docId);
@@ -874,6 +1133,7 @@ export default function App() {
                     liveStreamText={activeGenState?.streamText ?? ''}
                     hasModels={models.length > 0}
                     onSendPrompt={handleSendPrompt}
+                    onPolishCurrent={handlePolishCurrent}
                     onClearChat={handleClearChat}
                     onApplyCode={(code) => updateActiveContent(code, true)}
                   />
@@ -955,12 +1215,16 @@ export default function App() {
                 models={models}
                 selectedProviderId={uiPrefs.selectedProviderId}
                 includeCurrentSource={includeCurrentSource}
+                autoPolish={uiPrefs.autoPolish}
                 isGenerating={isActiveGenerating}
                 isAdmin={user.role === 'admin'}
                 onSelectProvider={(id) =>
                   setUiPrefs((p) => ({ ...p, selectedProviderId: id }))
                 }
                 onToggleIncludeCurrentSource={setIncludeCurrentSource}
+                onToggleAutoPolish={(val) =>
+                  setUiPrefs((p) => ({ ...p, autoPolish: val }))
+                }
                 onSendPrompt={handleSendPrompt}
                 onStop={handleStopActiveGeneration}
                 onOpenAdmin={openAdmin}

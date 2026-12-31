@@ -217,4 +217,73 @@ describe('DiagramService & PromptService', () => {
     expect(result.explanation).toContain('仅支持拓扑图');
     expect(result.repairRounds).toBe(0);
   });
+
+  it('does NOT falsely refuse when model leaks [REFUSED] self-talk before a valid mdtopo block', async () => {
+    const promptService = new PromptService();
+    const streamMock = vi.fn().mockResolvedValue({
+      model: 'deepseek-flash',
+      content: [
+        '[REFUSED]... 等等，先判断：这个请求是合法的架构图修改需求，不需要拒绝。所以正常输出。',
+        '',
+        '改动要点：将两个 VPC 并排放置。',
+        '```mdtopo',
+        'a: 业务VPC (green)',
+        'b: 管理VPC (purple)',
+        'row: a, b',
+        'a -> b',
+        '```',
+      ].join('\n'),
+    });
+
+    const service = new DiagramService(promptService, {
+      streamChatCompletion: streamMock,
+    } as unknown as LlmService);
+
+    const result = await service.generateWithAutoRepair({
+      prompt: '把两个VPC改成并排',
+      mode: 'dsl',
+    });
+
+    expect(result.refused).toBeFalsy();
+    expect(result.valid).toBe(true);
+    expect(result.content).toContain('row: a, b');
+    expect(result.explanation).toContain('改动要点');
+    expect(result.explanation).not.toContain('[REFUSED]');
+  });
+
+  it('falls back to text-only geometry polish if model rejects vision image payload', async () => {
+    const promptService = new PromptService();
+    const streamMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('400 Bad Request: image_url not supported'))
+      .mockResolvedValueOnce({
+        model: 'text-only-model',
+        content: [
+          '已把两个分组改为横向并排：',
+          '```mdtopo',
+          'a: 节点A (blue)',
+          'b: 节点B (green)',
+          'row: a, b',
+          'a -> b',
+          '```',
+        ].join('\n'),
+      });
+
+    const service = new DiagramService(promptService, {
+      streamChatCompletion: streamMock,
+    } as unknown as LlmService);
+
+    const result = await service.polishWithVisualCritique({
+      mode: 'dsl',
+      currentSource: 'a: 节点A\nb: 节点B\nrow: a\nrow: b\na -> b',
+      auditSummary: '构图偏细长',
+      renderedImageDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    });
+
+    expect(streamMock).toHaveBeenCalledTimes(2);
+    expect(result.valid).toBe(true);
+    expect(result.usedVision).toBe(false);
+    expect(result.unchanged).toBe(false);
+    expect(result.content).toContain('row: a, b');
+  });
 });

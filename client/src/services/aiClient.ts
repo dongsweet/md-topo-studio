@@ -19,40 +19,24 @@ export interface StreamGenerateParams {
   onDelta: (chunk: string) => void;
 }
 
-export async function streamGenerateDiagram(
-  params: StreamGenerateParams
-): Promise<GenerateResultPayload> {
-  const { signal, onStatus, onDelta } = params;
-  const token = getAuthToken();
+export interface StreamPolishParams {
+  docId?: string;
+  mode: DocMode;
+  currentSource: string;
+  userGoal?: string;
+  renderedImageDataUrl?: string;
+  providerId?: number | null;
+  saveUserTurn?: boolean;
+  signal?: AbortSignal;
+  onStatus: (status: StatusEventPayload) => void;
+  onDelta: (chunk: string) => void;
+}
 
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-
-  const res = await fetch('/api/ai/generate', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      prompt: params.prompt,
-      mode: params.mode,
-      docId: params.docId,
-      modelId:
-        typeof params.providerId === 'number' ? params.providerId : undefined,
-      providerId:
-        typeof params.providerId === 'number' ? params.providerId : undefined,
-      currentSource: params.currentSource,
-      history: params.history,
-      images: params.images?.map((img) => ({
-        name: img.name,
-        dataUrl: img.dataUrl,
-      })),
-    }),
-    signal,
-  });
-
+async function consumeSseResult<T>(
+  res: Response,
+  onStatus: (status: StatusEventPayload) => void,
+  onDelta: (chunk: string) => void
+): Promise<T> {
   if (!res.ok || !res.body) {
     let errMsg = `服务请求失败 (${res.status})`;
     try {
@@ -69,7 +53,7 @@ export async function streamGenerateDiagram(
   const reader = res.body.getReader();
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
-  let finalResult: GenerateResultPayload | null = null;
+  let finalResult: T | null = null;
   let streamError: string | null = null;
 
   const processBlock = (block: string) => {
@@ -96,9 +80,9 @@ export async function streamGenerateDiagram(
           onDelta(parsed.content);
         }
       } else if (eventName === 'result') {
-        finalResult = parsed as GenerateResultPayload;
+        finalResult = parsed as T;
       } else if (eventName === 'error') {
-        streamError = parsed.message || 'AI 生成失败';
+        streamError = parsed.message || 'AI 处理失败';
       }
     } catch {
       // ignore malformed frames
@@ -128,4 +112,77 @@ export async function streamGenerateDiagram(
     throw new Error('未收到完整的生成结果，请检查后端日志或稍后重试。');
   }
   return finalResult;
+}
+
+export async function streamGenerateDiagram(
+  params: StreamGenerateParams
+): Promise<GenerateResultPayload> {
+  const token = getAuthToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch('/api/ai/generate', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      prompt: params.prompt,
+      mode: params.mode,
+      docId: params.docId,
+      modelId:
+        typeof params.providerId === 'number' ? params.providerId : undefined,
+      providerId:
+        typeof params.providerId === 'number' ? params.providerId : undefined,
+      currentSource: params.currentSource,
+      history: params.history,
+      images: params.images?.map((img) => ({
+        name: img.name,
+        dataUrl: img.dataUrl,
+      })),
+    }),
+    signal: params.signal,
+  });
+
+  return consumeSseResult<GenerateResultPayload>(
+    res,
+    params.onStatus,
+    params.onDelta
+  );
+}
+
+export async function streamPolishDiagram(
+  params: StreamPolishParams
+): Promise<GenerateResultPayload & { unchanged?: boolean; usedVision?: boolean }> {
+  const token = getAuthToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch('/api/ai/polish', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      docId: params.docId,
+      mode: params.mode,
+      currentSource: params.currentSource,
+      userGoal: params.userGoal,
+      renderedImageDataUrl: params.renderedImageDataUrl,
+      modelId:
+        typeof params.providerId === 'number' ? params.providerId : undefined,
+      providerId:
+        typeof params.providerId === 'number' ? params.providerId : undefined,
+      saveUserTurn: params.saveUserTurn,
+    }),
+    signal: params.signal,
+  });
+
+  return consumeSseResult<
+    GenerateResultPayload & { unchanged?: boolean; usedVision?: boolean }
+  >(res, params.onStatus, params.onDelta);
 }

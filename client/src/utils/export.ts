@@ -54,6 +54,47 @@ function parseSvgDimensions(svg: string): { width: number; height: number } {
   return { width: 1200, height: 800 };
 }
 
+export async function svgToPngDataUrl(
+  svg: string,
+  theme: ThemeMode,
+  maxEdge = 1400
+): Promise<string> {
+  const { width, height } = parseSvgDimensions(svg);
+  const maxDim = Math.max(width, height, 1);
+  const scale = maxDim > maxEdge ? maxEdge / maxDim : Math.min(2, maxEdge / maxDim);
+  const cw = Math.max(1, Math.round(width * scale));
+  const ch = Math.max(1, Math.round(height * scale));
+
+  const svgWithXmlns = svg.includes('xmlns=')
+    ? svg
+    : svg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+  const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgWithXmlns)}`;
+
+  const img = new Image();
+  img.decoding = 'async';
+
+  await new Promise<void>((resolve, reject) => {
+    img.onload = () => resolve();
+    img.onerror = () => reject(new Error('SVG 渲染为图片失败'));
+    img.src = dataUrl;
+  });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('当前浏览器不支持 Canvas 2D');
+  }
+
+  ctx.fillStyle = theme === 'dark' ? '#0f172a' : '#ffffff';
+  ctx.fillRect(0, 0, cw, ch);
+  ctx.scale(scale, scale);
+  ctx.drawImage(img, 0, 0, width, height);
+
+  return canvas.toDataURL('image/jpeg', 0.88);
+}
+
 export async function downloadPngFromSvg(
   svg: string,
   filenameBase: string,

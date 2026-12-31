@@ -14,8 +14,9 @@ import { ProvidersService } from '../admin/providers.service';
 import { JwtAuthGuard, type AuthenticatedRequest } from '../auth/auth.guard';
 import { DatabaseService } from '../db/database.service';
 import { DocsService } from '../docs/docs.service';
-import type { GenerateRequestDto, ValidateRequestDto } from './ai.dto';
+import type { DocMode, GenerateRequestDto, ValidateRequestDto } from './ai.dto';
 import { DiagramService } from './diagram.service';
+import { LayoutAuditService } from './layout-audit.service';
 import { PromptService } from './prompt.service';
 
 @Controller()
@@ -27,6 +28,7 @@ export class AiController {
     private readonly promptService: PromptService,
     private readonly providersService: ProvidersService,
     private readonly docsService: DocsService,
+    private readonly layoutAuditService: LayoutAuditService,
     private readonly db: DatabaseService
   ) {}
 
@@ -197,6 +199,141 @@ export class AiController {
           // ignore persistence errors on failure
         }
       }
+      writeEvent('error', { message });
+    } finally {
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  }
+
+  /** Visual self-critique & layout polish endpoint (accepts browser-rendered PNG + current DSL) */
+  @UseGuards(JwtAuthGuard)
+  @Post('ai/polish')
+  async polish(
+    @Body()
+    body: {
+      docId?: string;
+      mode?: DocMode;
+      currentSource: string;
+      userGoal?: string;
+      renderedImageDataUrl?: string;
+      modelId?: number;
+      providerId?: number;
+      saveUserTurn?: boolean;
+    },
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response
+  ) {
+    if (!body || !body.currentSource?.trim()) {
+      throw new BadRequestException('缺少当前画布源码（currentSource）');
+    }
+
+    const userId = req.user!.id;
+    const docId = body.docId?.trim() || undefined;
+    const mode: DocMode = body.mode === 'markdown' ? 'markdown' : 'dsl';
+    const selectedModelId = body.modelId ?? body.providerId;
+    const resolved =
+      await this.providersService.resolveEnabledModel(selectedModelId);
+    const promptSettings = await this.providersService.getPromptSettings();
+
+    const auditReport =
+      mode === 'dsl'
+        ? this.layoutAuditService.auditDsl(body.currentSource)
+        : null;
+    const auditSummary =
+      this.layoutAuditService.formatReportForPrompt(auditReport);
+
+    this.logger.log(
+      `AI polish request: user=${userId} docId=${docId ?? 'none'} mode=${mode} vision=${Boolean(body.renderedImageDataUrl)} findings=${auditReport?.findings.length ?? 0} model=${resolved.providerName}/${resolved.modelId}`
+    );
+
+    if (docId && body.saveUserTurn) {
+      await this.docsService.appendUserMessage(
+        userId,
+        docId,
+        '✨ 请结合成品渲染图与排版体检结果，自动审图并优化布局与可读性。'
+      );
+    }
+
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const writeEvent = (event: string, data: unknown) => {
+      if (res.writableEnded) return;
+      res.write(`event: ${event}\n`);
+      res.write(`data: ${JSON.stringify(data)}\n\n`);
+    };
+
+    const abortController = new AbortController();
+    req.on('close', () => {
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
+    });
+
+    try {
+      const result = await this.diagramService.polishWithVisualCritique(
+        {
+          mode,
+          currentSource: body.currentSource,
+          userGoal: body.userGoal,
+          auditSummary,
+          renderedImageDataUrl: body.renderedImageDataUrl,
+          extraSystemPrompt: promptSettings.extraSystemPrompt,
+          llmConfig: {
+            baseUrl: resolved.baseUrl,
+            model: resolved.modelId,
+            apiKey: resolved.apiKey,
+            protocol: resolved.protocol,
+            temperature: resolved.temperature,
+          },
+          maxRepairRounds: resolved.maxRepairRounds,
+        },
+        {
+          onStatus: (status) => writeEvent('status', status),
+          onDelta: (chunk) => writeEvent('delta', { content: chunk }),
+        },
+        abortController.signal
+      );
+
+      const displayModel = `${resolved.providerName} / ${resolved.displayName}`;
+      const prefix = result.usedVision ? '【视觉审图优化】' : '【几何体检优化】';
+      const explanation = result.unchanged
+        ? `${prefix}${result.explanation}`
+        : `${prefix}${result.explanation || '已完成构图与防重叠美化并刷新画布。'}`;
+
+      if (docId) {
+        await this.docsService.appendAssistantMessage(userId, docId, {
+          content: explanation,
+          generatedCode: result.unchanged ? undefined : result.content,
+          previousCode: result.unchanged ? undefined : body.currentSource,
+          mode: result.mode,
+          repaired: result.repaired,
+          repairRounds: result.repairRounds,
+          valid: result.valid,
+          validationIssues: result.validationIssues,
+          model: displayModel,
+        });
+
+        if (!result.unchanged && result.valid && result.content) {
+          await this.docsService.updateDoc(userId, docId, {
+            content: result.content,
+          });
+        }
+      }
+
+      writeEvent('result', {
+        ...result,
+        explanation,
+        model: displayModel,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
       writeEvent('error', { message });
     } finally {
       if (!res.writableEnded) {

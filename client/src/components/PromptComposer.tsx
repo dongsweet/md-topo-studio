@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Bot, ImagePlus, Send, Settings2, Square, X } from 'lucide-react';
+import { Bot, ImagePlus, Send, Settings2, Sparkles, Square, X } from 'lucide-react';
 import type { DocMode, ImageAttachment, PublicModel } from '../types';
 
 interface PromptComposerProps {
@@ -8,10 +8,12 @@ interface PromptComposerProps {
   models: PublicModel[];
   selectedProviderId: number | null;
   includeCurrentSource: boolean;
+  autoPolish: boolean;
   isGenerating: boolean;
   isAdmin: boolean;
   onSelectProvider: (id: number) => void;
   onToggleIncludeCurrentSource: (val: boolean) => void;
+  onToggleAutoPolish: (val: boolean) => void;
   onSendPrompt: (prompt: string, images: ImageAttachment[]) => void;
   onStop: () => void;
   onOpenAdmin: () => void;
@@ -81,10 +83,12 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
   models,
   selectedProviderId,
   includeCurrentSource,
+  autoPolish,
   isGenerating,
   isAdmin,
   onSelectProvider,
   onToggleIncludeCurrentSource,
+  onToggleAutoPolish,
   onSendPrompt,
   onStop,
   onOpenAdmin,
@@ -316,8 +320,24 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
                 onChange={(e) => onToggleIncludeCurrentSource(e.target.checked)}
                 className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
               />
-              <span>附带当前画布源码（增量改图）</span>
+              <span>附带当前源码</span>
             </label>
+
+            {mode === 'dsl' && (
+              <label
+                className="flex items-center gap-1 text-xs text-indigo-600 dark:text-indigo-400 cursor-pointer select-none font-medium"
+                title="生成初稿后自动把渲染成品图与几何体检报告回传给模型，再做一轮视觉审图与排版美化"
+              >
+                <input
+                  type="checkbox"
+                  checked={autoPolish}
+                  onChange={(e) => onToggleAutoPolish(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <Sparkles className="w-3 h-3" />
+                <span>审图自优化</span>
+              </label>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

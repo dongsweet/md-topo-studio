@@ -82,6 +82,7 @@ export interface UiPrefs {
   portsMode: PortsDisplayMode;
   theme: ThemeMode;
   selectedProviderId: number | null;
+  autoPolish: boolean;
 }
 
 export interface ValidationIssue {

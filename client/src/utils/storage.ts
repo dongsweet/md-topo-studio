@@ -136,6 +136,7 @@ export function loadUiPrefs(): UiPrefs {
     portsMode: 'auto',
     theme: 'light',
     selectedProviderId: null,
+    autoPolish: true,
   };
   try {
     const raw = window.localStorage.getItem(UI_PREFS_KEY);
@@ -165,6 +166,8 @@ export function loadUiPrefs(): UiPrefs {
         theme: p.theme === 'dark' ? 'dark' : 'light',
         selectedProviderId:
           typeof p.selectedProviderId === 'number' ? p.selectedProviderId : null,
+        autoPolish:
+          typeof p.autoPolish === 'boolean' ? p.autoPolish : defaults.autoPolish,
       };
     }
   } catch {

@@ -19,6 +19,7 @@ interface AiChatPaneProps {
   liveStreamText: string;
   hasModels: boolean;
   onSendPrompt: (prompt: string) => void;
+  onPolishCurrent: () => void;
   onClearChat: () => void;
   onApplyCode: (code: string) => void;
 }
@@ -43,6 +44,7 @@ export const AiChatPane: React.FC<AiChatPaneProps> = ({
   liveStreamText,
   hasModels,
   onSendPrompt,
+  onPolishCurrent,
   onClearChat,
   onApplyCode,
 }) => {
@@ -75,18 +77,33 @@ export const AiChatPane: React.FC<AiChatPaneProps> = ({
           </span>
         </div>
 
-        {turns.length > 0 && (
-          <button
-            type="button"
-            disabled={isGenerating}
-            onClick={onClearChat}
-            className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-red-500 disabled:opacity-40 cursor-pointer"
-            title="清空当前对话上下文"
-          >
-            <Trash2 className="w-3 h-3" />
-            清空
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {mode === 'dsl' && hasModels && (
+            <button
+              type="button"
+              disabled={isGenerating}
+              onClick={onPolishCurrent}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 disabled:opacity-40 text-[11px] font-medium cursor-pointer"
+              title="把当前画布渲染成品图与几何体检报告发给模型，让 AI 审图美化布局"
+            >
+              <Sparkles className="w-3 h-3" />
+              看图美化
+            </button>
+          )}
+
+          {turns.length > 0 && (
+            <button
+              type="button"
+              disabled={isGenerating}
+              onClick={onClearChat}
+              className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-red-500 disabled:opacity-40 cursor-pointer"
+              title="清空当前对话上下文"
+            >
+              <Trash2 className="w-3 h-3" />
+              清空
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Messages */}
