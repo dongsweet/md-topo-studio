@@ -8,10 +8,11 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
-import type { Request, Response } from 'express';
+import type { Response } from 'express';
 import { ProvidersService } from '../admin/providers.service';
-import { JwtAuthGuard } from '../auth/auth.guard';
+import { JwtAuthGuard, type AuthenticatedRequest } from '../auth/auth.guard';
 import { DatabaseService } from '../db/database.service';
+import { DocsService } from '../docs/docs.service';
 import type { GenerateRequestDto, ValidateRequestDto } from './ai.dto';
 import { DiagramService } from './diagram.service';
 import { PromptService } from './prompt.service';
@@ -22,6 +23,7 @@ export class AiController {
     private readonly diagramService: DiagramService,
     private readonly promptService: PromptService,
     private readonly providersService: ProvidersService,
+    private readonly docsService: DocsService,
     private readonly db: DatabaseService
   ) {}
 
@@ -65,7 +67,7 @@ export class AiController {
   @Post('ai/generate')
   async generate(
     @Body() body: GenerateRequestDto,
-    @Req() req: Request,
+    @Req() req: AuthenticatedRequest,
     @Res() res: Response
   ) {
     const hasImages = Array.isArray(body?.images) && body.images.length > 0;
@@ -73,11 +75,30 @@ export class AiController {
       throw new BadRequestException('请输入画图描述或拖入参考图片');
     }
 
+    const userId = req.user!.id;
+    const docId = body.docId?.trim() || undefined;
+    const previousSource = body.currentSource;
+
     const selectedModelId = body.modelId ?? body.providerId;
     const resolved =
       await this.providersService.resolveEnabledModel(selectedModelId);
     const promptSettings = await this.providersService.getPromptSettings();
     const mode = body.mode === 'markdown' ? 'markdown' : 'dsl';
+
+    // Persist the user's turn immediately if bound to a cloud document
+    if (docId) {
+      const displayPrompt =
+        body.prompt?.trim() ||
+        (hasImages
+          ? `请参考这 ${body.images!.length} 张图片照着绘制拓扑图`
+          : '');
+      await this.docsService.appendUserMessage(
+        userId,
+        docId,
+        displayPrompt,
+        body.images
+      );
+    }
 
     res.status(200);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -125,12 +146,50 @@ export class AiController {
         abortController.signal
       );
 
+      const displayModel = `${resolved.providerName} / ${resolved.displayName}`;
+      const explanation =
+        result.explanation ||
+        (result.mode === 'dsl'
+          ? '已根据你的描述更新拓扑图源码并刷新预览。'
+          : '已生成并应用 Markdown 技术文档。');
+
+      if (docId) {
+        await this.docsService.appendAssistantMessage(userId, docId, {
+          content: explanation,
+          generatedCode: result.refused ? undefined : result.content,
+          previousCode: result.refused ? undefined : previousSource,
+          mode: result.mode,
+          refused: result.refused,
+          repaired: result.repaired,
+          repairRounds: result.repairRounds,
+          valid: result.valid,
+          validationIssues: result.validationIssues,
+          model: displayModel,
+        });
+
+        if (!result.refused && result.content) {
+          await this.docsService.updateDoc(userId, docId, {
+            content: result.content,
+          });
+        }
+      }
+
       writeEvent('result', {
         ...result,
-        model: `${resolved.providerName} / ${resolved.displayName}`,
+        explanation,
+        model: displayModel,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      if (docId && !abortController.signal.aborted) {
+        try {
+          await this.docsService.appendAssistantMessage(userId, docId, {
+            content: `生成失败：${message}`,
+          });
+        } catch {
+          // ignore persistence errors on failure
+        }
+      }
       writeEvent('error', { message });
     } finally {
       if (!res.writableEnded) {

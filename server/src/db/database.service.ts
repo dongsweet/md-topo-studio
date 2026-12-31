@@ -94,6 +94,50 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
     `);
+
+    await this.query(`
+      CREATE TABLE IF NOT EXISTS user_documents (
+        id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        mode TEXT NOT NULL DEFAULT 'dsl',
+        content TEXT NOT NULL DEFAULT '',
+        builtin_id TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
+    await this.query(`
+      CREATE INDEX IF NOT EXISTS idx_user_documents_user_id
+      ON user_documents(user_id, updated_at DESC);
+    `);
+
+    await this.query(`
+      CREATE TABLE IF NOT EXISTS chat_messages (
+        id SERIAL PRIMARY KEY,
+        doc_id TEXT NOT NULL REFERENCES user_documents(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        images_json JSONB,
+        generated_code TEXT,
+        previous_code TEXT,
+        mode TEXT,
+        refused BOOLEAN NOT NULL DEFAULT FALSE,
+        repaired BOOLEAN NOT NULL DEFAULT FALSE,
+        repair_rounds INTEGER NOT NULL DEFAULT 0,
+        valid BOOLEAN,
+        validation_issues_json JSONB,
+        model TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
+    await this.query(`
+      CREATE INDEX IF NOT EXISTS idx_chat_messages_doc_id
+      ON chat_messages(doc_id, id ASC);
+    `);
   }
 
   private async seedDefaults(): Promise<void> {

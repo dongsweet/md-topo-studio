@@ -26,6 +26,7 @@ export interface LlmOverrideConfig {
 export interface GenerateRequestDto {
   prompt: string;
   mode: DocMode;
+  docId?: string;
   currentSource?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   images?: ImageAttachmentDto[];

@@ -4,8 +4,11 @@ import type {
   AdminUser,
   ApiProtocol,
   AuthUser,
+  ChatTurn,
+  DocMode,
   PromptSettings,
   PublicModel,
+  StudioDoc,
   UserRole,
 } from '../types';
 
@@ -90,6 +93,66 @@ export async function changePasswordApi(
 
 export async function fetchEnabledModelsApi(): Promise<PublicModel[]> {
   return apiRequest('/api/models');
+}
+
+// --- Cloud Documents & Chat Sessions ---
+
+export async function listDocsApi(): Promise<StudioDoc[]> {
+  return apiRequest('/api/docs');
+}
+
+export async function createDocApi(payload: {
+  name?: string;
+  mode: DocMode;
+  content?: string;
+}): Promise<StudioDoc> {
+  return apiRequest('/api/docs', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateDocApi(
+  docId: string,
+  payload: { name?: string; mode?: DocMode; content?: string }
+): Promise<StudioDoc> {
+  return apiRequest(`/api/docs/${encodeURIComponent(docId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function duplicateDocApi(docId: string): Promise<StudioDoc> {
+  return apiRequest(`/api/docs/${encodeURIComponent(docId)}/duplicate`, {
+    method: 'POST',
+  });
+}
+
+export async function deleteDocApi(docId: string): Promise<{ ok: boolean }> {
+  return apiRequest(`/api/docs/${encodeURIComponent(docId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function restoreBuiltinsApi(): Promise<{
+  docs: StudioDoc[];
+  addedCount: number;
+}> {
+  return apiRequest('/api/docs/restore-builtins', {
+    method: 'POST',
+  });
+}
+
+export async function listDocMessagesApi(docId: string): Promise<ChatTurn[]> {
+  return apiRequest(`/api/docs/${encodeURIComponent(docId)}/messages`);
+}
+
+export async function clearDocMessagesApi(
+  docId: string
+): Promise<{ ok: boolean }> {
+  return apiRequest(`/api/docs/${encodeURIComponent(docId)}/messages`, {
+    method: 'DELETE',
+  });
 }
 
 // --- Admin Providers & Models ---

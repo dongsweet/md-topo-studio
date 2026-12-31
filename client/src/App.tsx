@@ -8,10 +8,18 @@ import { PromptComposer } from './components/PromptComposer';
 import { TopBar } from './components/TopBar';
 import { streamGenerateDiagram } from './services/aiClient';
 import {
+  clearDocMessagesApi,
+  createDocApi,
+  deleteDocApi,
+  duplicateDocApi,
   fetchEnabledModelsApi,
   fetchMeApi,
   getAuthToken,
+  listDocMessagesApi,
+  listDocsApi,
+  restoreBuiltinsApi,
   setAuthToken,
+  updateDocApi,
 } from './services/api';
 import type {
   AuthUser,
@@ -20,8 +28,8 @@ import type {
   ImageAttachment,
   PublicModel,
   StatusEventPayload,
+  StudioDoc,
   UiPrefs,
-  WorkspaceState,
 } from './types';
 import {
   copyTextWithFallback,
@@ -29,17 +37,25 @@ import {
   downloadSvgString,
   sanitizeFilename,
 } from './utils/export';
-import {
-  createDoc,
-  deleteDoc,
-  duplicateDoc,
-  getActiveDoc,
-  loadUiPrefs,
-  loadWorkspace,
-  restoreBuiltinDocs,
-  saveUiPrefs,
-  saveWorkspace,
-} from './utils/storage';
+import { loadUiPrefs, saveUiPrefs } from './utils/storage';
+
+const LAST_ACTIVE_DOC_KEY = 'md-topo-studio.last-doc.v1';
+
+function getLastActiveDocId(): string | null {
+  try {
+    return window.localStorage.getItem(LAST_ACTIVE_DOC_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveLastActiveDocId(id: string): void {
+  try {
+    window.localStorage.setItem(LAST_ACTIVE_DOC_KEY, id);
+  } catch {
+    // ignore
+  }
+}
 
 export default function App() {
   const [authChecked, setAuthChecked] = useState(false);
@@ -49,16 +65,19 @@ export default function App() {
   );
   const [models, setModels] = useState<PublicModel[]>([]);
 
-  const [workspace, setWorkspace] = useState<WorkspaceState>(() => loadWorkspace());
+  const [docs, setDocs] = useState<StudioDoc[]>([]);
+  const [activeDocId, setActiveDocId] = useState<string>('');
+  const [docsLoading, setDocsLoading] = useState(false);
+
   const [uiPrefs, setUiPrefs] = useState<UiPrefs>(() => loadUiPrefs());
 
-  const [saveStatus, setSaveStatus] = useState('已存本地');
+  const [saveStatus, setSaveStatus] = useState('已存云端');
   const [lastSvg, setLastSvg] = useState('');
   const [renderError, setRenderError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [exportingPng, setExportingPng] = useState(false);
 
-  // AI chat state (per document)
+  // AI chat state (synced with PostgreSQL per document)
   const [chatsByDoc, setChatsByDoc] = useState<Record<string, ChatTurn[]>>({});
   const [includeCurrentSource, setIncludeCurrentSource] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -67,8 +86,8 @@ export default function App() {
   const abortRef = useRef<AbortController | null>(null);
   const saveTimerRef = useRef<number | undefined>(undefined);
 
-  const activeDoc = getActiveDoc(workspace);
-  const activeTurns = chatsByDoc[activeDoc.id] ?? [];
+  const activeDoc = docs.find((d) => d.id === activeDocId) ?? docs[0] ?? null;
+  const activeTurns = activeDoc ? (chatsByDoc[activeDoc.id] ?? []) : [];
 
   // Sync dark mode class
   useEffect(() => {
@@ -88,6 +107,52 @@ export default function App() {
       .catch(() => setAuthToken(null))
       .finally(() => setAuthChecked(true));
   }, []);
+
+  // Load user's cloud documents when logged in
+  const loadUserDocs = useCallback(async () => {
+    if (!user) return;
+    setDocsLoading(true);
+    try {
+      const list = await listDocsApi();
+      setDocs(list);
+      const savedId = getLastActiveDocId();
+      const targetId =
+        savedId && list.some((d) => d.id === savedId)
+          ? savedId
+          : (list[0]?.id ?? '');
+      setActiveDocId(targetId);
+      if (targetId) saveLastActiveDocId(targetId);
+    } catch (err) {
+      setSaveStatus(
+        `加载文档失败：${err instanceof Error ? err.message : String(err)}`
+      );
+    } finally {
+      setDocsLoading(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (user) {
+      loadUserDocs();
+    }
+  }, [user, loadUserDocs]);
+
+  // Load persisted chat history for active document whenever activeDocId changes
+  useEffect(() => {
+    if (!user || !activeDocId) return;
+    let cancelled = false;
+    listDocMessagesApi(activeDocId)
+      .then((turns) => {
+        if (cancelled) return;
+        setChatsByDoc((prev) => ({ ...prev, [activeDocId]: turns }));
+      })
+      .catch(() => {
+        // ignore fetch errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, activeDocId]);
 
   // Load enabled models whenever logged in or returning from Admin console
   const refreshModels = useCallback(async () => {
@@ -131,77 +196,167 @@ export default function App() {
     setAuthToken(null);
     setUser(null);
     setModels([]);
+    setDocs([]);
+    setActiveDocId('');
+    setChatsByDoc({});
     window.history.pushState(null, '', '/');
     setView('studio');
   };
 
-  const persistWorkspaceDebounced = useCallback((next: WorkspaceState) => {
-    setSaveStatus('保存中…');
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(() => {
-      saveWorkspace(next);
-      setSaveStatus('已存本地');
-    }, 220);
-  }, []);
+  const selectDoc = (id: string) => {
+    setActiveDocId(id);
+    saveLastActiveDocId(id);
+  };
 
-  const persistWorkspaceNow = useCallback(
-    (next: WorkspaceState, label = '已存本地') => {
+  const persistDocPatchDebounced = useCallback(
+    (docId: string, patch: { content?: string }) => {
+      setSaveStatus('保存中…');
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-      saveWorkspace(next);
-      setSaveStatus(label);
+      saveTimerRef.current = window.setTimeout(async () => {
+        try {
+          await updateDocApi(docId, patch);
+          setSaveStatus('已存云端');
+        } catch {
+          setSaveStatus('保存失败');
+        }
+      }, 400);
+    },
+    []
+  );
+
+  const persistDocPatchNow = useCallback(
+    async (
+      docId: string,
+      patch: { name?: string; mode?: DocMode; content?: string },
+      label = '已存云端'
+    ) => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      setSaveStatus('保存中…');
+      try {
+        await updateDocApi(docId, patch);
+        setSaveStatus(label);
+      } catch {
+        setSaveStatus('保存失败');
+      }
     },
     []
   );
 
   const updateActiveContent = useCallback(
     (nextContent: string, immediate = false) => {
-      setWorkspace((prev) => {
-        const next: WorkspaceState = {
-          ...prev,
-          docs: prev.docs.map((d) =>
-            d.id === prev.activeId
-              ? { ...d, content: nextContent, updatedAt: Date.now() }
-              : d
-          ),
-        };
-        if (immediate) {
-          persistWorkspaceNow(next, '已更新');
-        } else {
-          persistWorkspaceDebounced(next);
-        }
-        return next;
-      });
+      if (!activeDoc) return;
+      const docId = activeDoc.id;
+      setDocs((prev) =>
+        prev.map((d) =>
+          d.id === docId ? { ...d, content: nextContent, updatedAt: Date.now() } : d
+        )
+      );
+      if (immediate) {
+        void persistDocPatchNow(docId, { content: nextContent }, '已更新云端');
+      } else {
+        persistDocPatchDebounced(docId, { content: nextContent });
+      }
     },
-    [persistWorkspaceDebounced, persistWorkspaceNow]
+    [activeDoc, persistDocPatchDebounced, persistDocPatchNow]
   );
 
   const handleRenameDoc = (nextName: string) => {
-    setWorkspace((prev) => {
-      const next: WorkspaceState = {
-        ...prev,
-        docs: prev.docs.map((d) =>
-          d.id === prev.activeId
-            ? { ...d, name: nextName, updatedAt: Date.now() }
-            : d
-        ),
-      };
-      persistWorkspaceNow(next, '已重命名');
-      return next;
-    });
+    if (!activeDoc) return;
+    const docId = activeDoc.id;
+    setDocs((prev) =>
+      prev.map((d) =>
+        d.id === docId ? { ...d, name: nextName, updatedAt: Date.now() } : d
+      )
+    );
+    void persistDocPatchNow(docId, { name: nextName }, '已重命名');
   };
 
   const handleSwitchMode = (mode: DocMode) => {
-    if (activeDoc.mode === mode) return;
-    setWorkspace((prev) => {
-      const next: WorkspaceState = {
-        ...prev,
-        docs: prev.docs.map((d) =>
-          d.id === prev.activeId ? { ...d, mode, updatedAt: Date.now() } : d
-        ),
-      };
-      persistWorkspaceNow(next);
-      return next;
-    });
+    if (!activeDoc || activeDoc.mode === mode) return;
+    const docId = activeDoc.id;
+    setDocs((prev) =>
+      prev.map((d) =>
+        d.id === docId ? { ...d, mode, updatedAt: Date.now() } : d
+      )
+    );
+    void persistDocPatchNow(docId, { mode }, '已切换模式');
+  };
+
+  const handleCreateDoc = async (mode: DocMode) => {
+    try {
+      const created = await createDocApi({ mode });
+      setDocs((prev) => [created, ...prev]);
+      selectDoc(created.id);
+      setChatsByDoc((prev) => ({ ...prev, [created.id]: [] }));
+      setSaveStatus('已新建');
+    } catch (err) {
+      alert(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDuplicateDoc = async (id: string) => {
+    try {
+      const copy = await duplicateDocApi(id);
+      setDocs((prev) => {
+        const idx = prev.findIndex((d) => d.id === id);
+        const next = [...prev];
+        next.splice(idx + 1, 0, copy);
+        return next;
+      });
+      selectDoc(copy.id);
+      setChatsByDoc((prev) => ({ ...prev, [copy.id]: [] }));
+      setSaveStatus('已复制');
+    } catch (err) {
+      alert(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDeleteDoc = async (id: string) => {
+    try {
+      await deleteDocApi(id);
+      const remaining = docs.filter((d) => d.id !== id);
+      if (remaining.length === 0) {
+        await loadUserDocs();
+      } else {
+        setDocs(remaining);
+        if (activeDocId === id) {
+          selectDoc(remaining[0].id);
+        }
+      }
+      setChatsByDoc((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setSaveStatus('已删除');
+    } catch (err) {
+      alert(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleRestoreBuiltins = async () => {
+    try {
+      const { docs: nextDocs, addedCount } = await restoreBuiltinsApi();
+      setDocs(nextDocs);
+      if (addedCount > 0) {
+        setSaveStatus(`已恢复 ${addedCount} 个示例`);
+      } else {
+        setSaveStatus('内置示例均已存在');
+      }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleClearChat = async () => {
+    if (!activeDoc) return;
+    const docId = activeDoc.id;
+    try {
+      await clearDocMessagesApi(docId);
+      setChatsByDoc((prev) => ({ ...prev, [docId]: [] }));
+    } catch (err) {
+      alert(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleRenderStateChange = useCallback(
@@ -240,6 +395,7 @@ export default function App() {
     prompt: string,
     images: ImageAttachment[] = []
   ) => {
+    if (!activeDoc) return;
     const docId = activeDoc.id;
     const prevSource = activeDoc.content;
     const displayPrompt =
@@ -280,6 +436,7 @@ export default function App() {
       const result = await streamGenerateDiagram({
         prompt,
         mode: activeDoc.mode,
+        docId,
         providerId: uiPrefs.selectedProviderId,
         currentSource: includeCurrentSource ? prevSource : undefined,
         history: historyForApi,
@@ -289,8 +446,16 @@ export default function App() {
         onDelta: (chunk) => setLiveStreamText((t) => t + chunk),
       });
 
+      // Backend already persisted updated content into PostgreSQL; update local state immediately
       if (!result.refused && result.content) {
-        updateActiveContent(result.content, true);
+        setDocs((prev) =>
+          prev.map((d) =>
+            d.id === docId
+              ? { ...d, content: result.content, updatedAt: Date.now() }
+              : d
+          )
+        );
+        setSaveStatus('已存云端');
       }
 
       const assistantTurn: ChatTurn = {
@@ -349,12 +514,12 @@ export default function App() {
   };
 
   const handleDownloadSvg = () => {
-    if (!lastSvg) return;
+    if (!lastSvg || !activeDoc) return;
     downloadSvgString(lastSvg, sanitizeFilename(activeDoc.name, activeDoc.id));
   };
 
   const handleDownloadPng = async () => {
-    if (!lastSvg) return;
+    if (!lastSvg || !activeDoc) return;
     setExportingPng(true);
     try {
       await downloadPngFromSvg(
@@ -393,6 +558,14 @@ export default function App() {
 
   if (view === 'admin' && user.role === 'admin') {
     return <AdminConsole user={user} onBack={backToStudio} />;
+  }
+
+  if (docsLoading || !activeDoc) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-xs text-slate-400">
+        正在加载云端文档与历史会话…
+      </div>
+    );
   }
 
   const hasLeftTopPanes =
@@ -447,47 +620,13 @@ export default function App() {
             <div className="flex-1 min-h-0 flex overflow-hidden">
               {uiPrefs.sidebarOpen && (
                 <DocSidebar
-                  docs={workspace.docs}
+                  docs={docs}
                   activeId={activeDoc.id}
-                  onSelect={(id) =>
-                    setWorkspace((prev) => {
-                      const next = { ...prev, activeId: id };
-                      persistWorkspaceNow(next);
-                      return next;
-                    })
-                  }
-                  onCreate={(mode) =>
-                    setWorkspace((prev) => {
-                      const next = createDoc(prev, mode);
-                      persistWorkspaceNow(next, '已新建');
-                      return next;
-                    })
-                  }
-                  onDuplicate={(id) =>
-                    setWorkspace((prev) => {
-                      const next = duplicateDoc(prev, id);
-                      persistWorkspaceNow(next, '已复制');
-                      return next;
-                    })
-                  }
-                  onDelete={(id) =>
-                    setWorkspace((prev) => {
-                      const next = deleteDoc(prev, id);
-                      persistWorkspaceNow(next, '已删除');
-                      return next;
-                    })
-                  }
-                  onRestoreBuiltins={() =>
-                    setWorkspace((prev) => {
-                      const { state, addedCount } = restoreBuiltinDocs(prev);
-                      if (addedCount > 0) {
-                        persistWorkspaceNow(state, `已恢复 ${addedCount} 个示例`);
-                      } else {
-                        setSaveStatus('内置示例均已存在');
-                      }
-                      return state;
-                    })
-                  }
+                  onSelect={selectDoc}
+                  onCreate={handleCreateDoc}
+                  onDuplicate={handleDuplicateDoc}
+                  onDelete={handleDeleteDoc}
+                  onRestoreBuiltins={handleRestoreBuiltins}
                 />
               )}
 
@@ -502,9 +641,7 @@ export default function App() {
                     liveStreamText={liveStreamText}
                     hasModels={models.length > 0}
                     onSendPrompt={handleSendPrompt}
-                    onClearChat={() =>
-                      setChatsByDoc((prev) => ({ ...prev, [activeDoc.id]: [] }))
-                    }
+                    onClearChat={handleClearChat}
                     onApplyCode={(code) => updateActiveContent(code, true)}
                   />
                   <div

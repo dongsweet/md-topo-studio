@@ -9,6 +9,7 @@ import { getAuthToken } from './api';
 export interface StreamGenerateParams {
   prompt: string;
   mode: DocMode;
+  docId?: string;
   providerId?: number | null;
   currentSource?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
@@ -37,6 +38,9 @@ export async function streamGenerateDiagram(
     body: JSON.stringify({
       prompt: params.prompt,
       mode: params.mode,
+      docId: params.docId,
+      modelId:
+        typeof params.providerId === 'number' ? params.providerId : undefined,
       providerId:
         typeof params.providerId === 'number' ? params.providerId : undefined,
       currentSource: params.currentSource,
