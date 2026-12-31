@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DiagramService } from '../src/ai/diagram.service';
+import { LayoutAuditService } from '../src/ai/layout-audit.service';
 import { LlmService } from '../src/ai/llm.service';
 import { PromptService } from '../src/ai/prompt.service';
 
@@ -285,5 +286,46 @@ describe('DiagramService & PromptService', () => {
     expect(result.usedVision).toBe(false);
     expect(result.unchanged).toBe(false);
     expect(result.content).toContain('row: a, b');
+  });
+
+  it('LayoutAuditService flags missing nested groups, missing isolation edge, and many-to-many trunks', () => {
+    const auditor = new LayoutAuditService();
+    const flatDsl = [
+      'p1: Proxy-1',
+      'p2: Proxy-2',
+      'v1: VM-1',
+      'v2: VM-2',
+      'mgr: Manager',
+      'group biz "业务VPC" (green):',
+      '  row: p1, p2',
+      '  row: v1, v2',
+      'group mgmt "管理VPC" (purple):',
+      '  row: mgr',
+      '(p1, p2) -> (v1, v2)',
+    ].join('\n');
+
+    const report = auditor.auditDsl(
+      flatDsl,
+      '部署在运维管理区云平台上，包含管理VPC和业务VPC两个逻辑隔离区域'
+    );
+    expect(report).not.toBeNull();
+    expect(report!.maxGroupDepth).toBe(0);
+    const joined = report!.findings.join('\n');
+    expect(joined).toContain('嵌套深度 0');
+    expect(joined).toContain('隔离');
+    expect(joined).toContain('多对多干线');
+  });
+
+  it('built-in nested Few-Shot template in ARCHITECT_DESIGN_PRINCIPLES parses with zero errors', () => {
+    const promptService = new PromptService();
+    const diagramService = new DiagramService(
+      promptService,
+      {} as unknown as LlmService
+    );
+    const sys = promptService.buildSystemPrompt('dsl');
+    const extracted = diagramService.extractOutput(sys, 'dsl');
+    const validation = diagramService.validateSource(extracted.content, 'dsl');
+    expect(validation.valid).toBe(true);
+    expect(validation.issues).toEqual([]);
   });
 });

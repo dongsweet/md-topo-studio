@@ -239,7 +239,7 @@ export class AiController {
 
     const auditReport =
       mode === 'dsl'
-        ? this.layoutAuditService.auditDsl(body.currentSource)
+        ? this.layoutAuditService.auditDsl(body.currentSource, body.userGoal)
         : null;
     const auditSummary =
       this.layoutAuditService.formatReportForPrompt(auditReport);
